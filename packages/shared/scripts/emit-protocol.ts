@@ -64,6 +64,9 @@ name(shared.AssistantJobErrorSchema, 'AssistantJobError');
 name(shared.AssistantResultOkSchema, 'AssistantResultOk');
 name(shared.AssistantResultErrorSchema, 'AssistantResultError');
 name(shared.UpdateFailedStageSchema, 'UpdateFailedStage');
+name(shared.TicketStatusSchema, 'TicketStatus');
+name(shared.CleanupTriggerSchema, 'CleanupTrigger');
+name(shared.CleanupReportSchema, 'CleanupReport');
 name(shared.SessionEventPayloadSchema, 'SessionEventPayload');
 for (const o of shared.SessionEventPayloadSchema.options) {
   name(o.shape.data, `${pascal(o.shape.kind.value)}EventData`);
@@ -186,6 +189,7 @@ const CONSTANTS = {
   ASSISTANT_JOB_TRANSCRIPT_MAX_CHARS: shared.ASSISTANT_JOB_TRANSCRIPT_MAX_CHARS,
   ASSISTANT_JOB_QUEUE_MAX: shared.ASSISTANT_JOB_QUEUE_MAX,
   ASSISTANT_RESULT_DETAIL_MAX: shared.ASSISTANT_RESULT_DETAIL_MAX,
+  WORKTREE_STATUS_MAX: shared.WORKTREE_STATUS_MAX,
   COMMAND_REFUSAL_REASONS: shared.COMMAND_REFUSAL_REASONS,
   EXIT_RESTART_FOR_UPDATE: shared.EXIT_RESTART_FOR_UPDATE,
   UPDATE_MAX_DRAIN_MS: shared.UPDATE_MAX_DRAIN_MS,
@@ -256,6 +260,7 @@ const FIXTURE_EXPORTS: Record<string, Kind> = {
   PERMISSION_FIXTURE_IDS: { kind: 'data' },
   ASSISTANT_FIXTURE_IDS: { kind: 'data' },
   UPDATE_FIXTURE_IDS: { kind: 'data' },
+  CLEANUP_FIXTURE_IDS: { kind: 'data' },
   LATEST_DAEMON_FIXTURE: { kind: 'single', schema: 'LatestDaemon' },
   M1B_PR_URL: { kind: 'data' },
   M2R_HEAD_SHA: { kind: 'data' },

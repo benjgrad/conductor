@@ -35,6 +35,12 @@ pub fn disk_free_bytes(path: &Path) -> Option<u64> {
     imp::disk_free_bytes(path)
 }
 
+/// The size in bytes of the file system holding `path` (`statvfs` `blocks * frsize`); None if the
+/// path doesn't exist or can't be read.
+pub fn disk_total_bytes(path: &Path) -> Option<u64> {
+    imp::disk_total_bytes(path)
+}
+
 /// Is this build for macOS? A runtime answer for tests outside `platform/` (the seam rule).
 pub const fn is_macos() -> bool {
     cfg!(target_os = "macos")
@@ -154,6 +160,19 @@ mod imp {
             Some(st.f_bavail as u64 * st.f_frsize as u64)
         }
     }
+
+    pub fn disk_total_bytes(path: &Path) -> Option<u64> {
+        let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a zeroed statvfs out struct and a NUL-terminated path.
+        unsafe {
+            let mut st: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(c.as_ptr(), &mut st) != 0 {
+                return None;
+            }
+            #[allow(clippy::unnecessary_cast)]
+            Some(st.f_blocks as u64 * st.f_frsize as u64)
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -215,6 +234,21 @@ mod imp {
             )
         };
         (ok != 0).then_some(free)
+    }
+
+    pub fn disk_total_bytes(path: &Path) -> Option<u64> {
+        let w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut total: u64 = 0;
+        // SAFETY: a NUL-terminated path and one out pointer; the others may be null.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                w.as_ptr(),
+                std::ptr::null_mut(),
+                &mut total,
+                std::ptr::null_mut(),
+            )
+        };
+        (ok != 0).then_some(total)
     }
 }
 

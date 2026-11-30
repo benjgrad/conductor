@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { IsoDateTimeSchema, JsonObjectSchema, OutputStreamSchema, UuidSchema } from '../domain.js';
+import {
+  IsoDateTimeSchema,
+  JsonObjectSchema,
+  OutputStreamSchema,
+  TicketStatusSchema,
+  UuidSchema,
+} from '../domain.js';
 import { ConditionSchema, ConditionTypeSchema } from '../workflow/schema.js';
 import { AgentTransitionOptionSchema } from '../workflow/transition-rules.js';
 import { McpPolicySchema } from '../workflow/mcp.js';
@@ -213,6 +219,22 @@ export const RegisterPayloadSchema = z.object({
 });
 export const RegisterMessageSchema = msg('register', RegisterPayloadSchema, machineEnv);
 
+/** Why a cleanup pass ran: its schedule, or free disk below the threshold (07 §Worktree cleanup). */
+export const CleanupTriggerSchema = z.enum(['scheduled', 'disk_low']);
+export type CleanupTrigger = z.infer<typeof CleanupTriggerSchema>;
+
+/** One finished cleanup pass, as `heartbeat.disk.last_cleanup` reports it. */
+export const CleanupReportSchema = z.object({
+  at: IsoDateTimeSchema,
+  trigger: CleanupTriggerSchema,
+  /** Worktrees removed. */
+  removed: z.number().int().nonnegative(),
+  /** Worktrees kept because a safety rule failed (the daemon log says which). */
+  kept: z.number().int().nonnegative(),
+  freed_mb: z.number().int().nonnegative(),
+});
+export type CleanupReport = z.infer<typeof CleanupReportSchema>;
+
 export const HeartbeatPayloadSchema = z.object({
   cpu_free: z.number().nonnegative(),
   mem_free_mb: z.number().int().nonnegative(),
@@ -224,6 +246,17 @@ export const HeartbeatPayloadSchema = z.object({
    * `request_work`) → `machine.status = 'draining'`; absent → `online`.
    */
   draining: z.object({ reason: z.literal('update'), version: DaemonVersionSchema }).optional(),
+  /**
+   * 07 §Worktree cleanup: the disk under the daemon's root, and its last cleanup pass. `low` =
+   * free space is below the daemon's `cleanup.disk_low_percent`. Absent = an older daemon.
+   */
+  disk: z
+    .object({
+      total_mb: z.number().int().nonnegative(),
+      low: z.boolean(),
+      last_cleanup: CleanupReportSchema.optional(),
+    })
+    .optional(),
 });
 export const HeartbeatMessageSchema = msg('heartbeat', HeartbeatPayloadSchema, machineEnv);
 
@@ -738,6 +771,27 @@ export const AssistantResultMessageSchema = msg('assistant_result', AssistantRes
   seq: SeqSchema,
 });
 
+// ------------------------------------------------------------ worktree cleanup (07)
+
+/** Cap on `worktree_status_request.session_ids`; the daemon asks in chunks of at most this. */
+export const WORKTREE_STATUS_MAX = 500;
+
+/**
+ * 07 §Worktree cleanup: before removing old worktrees the daemon asks what the server knows about
+ * the sessions that own them, answered by `worktree_status` with the same `request_id`. Read-only
+ * and not durable (no seq): a lost reply times out and the daemon keeps everything.
+ */
+export const WorktreeStatusRequestPayloadSchema = z.object({
+  request_id: UuidSchema,
+  session_ids: z.array(UuidSchema).min(1).max(WORKTREE_STATUS_MAX),
+});
+export type WorktreeStatusRequestPayload = z.infer<typeof WorktreeStatusRequestPayloadSchema>;
+export const WorktreeStatusRequestMessageSchema = msg(
+  'worktree_status_request',
+  WorktreeStatusRequestPayloadSchema,
+  machineEnv,
+);
+
 export const DaemonToOrchestratorSchema = z.discriminatedUnion('type', [
   RegisterMessageSchema,
   HeartbeatMessageSchema,
@@ -751,6 +805,7 @@ export const DaemonToOrchestratorSchema = z.discriminatedUnion('type', [
   TranscriptMessageSchema,
   PermissionRequestMessageSchema,
   AssistantResultMessageSchema,
+  WorktreeStatusRequestMessageSchema,
 ]);
 export type DaemonToOrchestrator = z.infer<typeof DaemonToOrchestratorSchema>;
 export type DaemonMessageType = DaemonToOrchestrator['type'];
@@ -1208,6 +1263,31 @@ export const UpdateAvailableMessageSchema = msg(
   orchMachineEnv,
 );
 
+/**
+ * 07 §Worktree cleanup: the reply to `worktree_status_request`. One entry per requested session
+ * the server knows in the machine's account; a session it doesn't know (or another account's) is
+ * left out, and the daemon keeps its worktree. `active`: some session of the ticket is not
+ * `done` / `failed` / `lost`, so it could still run in the worktree.
+ */
+export const WorktreeStatusPayloadSchema = z.object({
+  request_id: UuidSchema,
+  sessions: z
+    .array(
+      z.object({
+        session_id: UuidSchema,
+        ticket_status: TicketStatusSchema,
+        active: z.boolean(),
+      }),
+    )
+    .max(WORKTREE_STATUS_MAX),
+});
+export type WorktreeStatusPayload = z.infer<typeof WorktreeStatusPayloadSchema>;
+export const WorktreeStatusMessageSchema = msg(
+  'worktree_status',
+  WorktreeStatusPayloadSchema,
+  orchMachineEnv,
+);
+
 export const OrchestratorToDaemonSchema = z.discriminatedUnion('type', [
   RegisteredMessageSchema,
   WorkAssignmentMessageSchema,
@@ -1224,6 +1304,7 @@ export const OrchestratorToDaemonSchema = z.discriminatedUnion('type', [
   PermissionDecisionMessageSchema,
   AssistantJobMessageSchema,
   UpdateAvailableMessageSchema,
+  WorktreeStatusMessageSchema,
 ]);
 export type OrchestratorToDaemon = z.infer<typeof OrchestratorToDaemonSchema>;
 export type OrchestratorMessageType = OrchestratorToDaemon['type'];

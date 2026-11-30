@@ -270,11 +270,11 @@ describe('machines page (M2-T11)', () => {
   it('flags gh 2.14.0 as too old for pull requests, not gh 2.103.3: a chip in the row, the text in the drawer', async () => {
     await renderPage();
     const flag = 'gh 2.14.0 is too old for pull requests (needs ≥ 2.40.0)';
-    // UXR-48: old-linux-box also has no git identity, so 2 problems.
+    // UXR-48: old-linux-box also has no git identity and a low disk, so 3 problems.
     const chip = row('old-linux-box').getByRole('button', {
-      name: '2 problems on old-linux-box: open details',
+      name: '3 problems on old-linux-box: open details',
     });
-    expect(chip.textContent).toBe('⚠ 2 problems');
+    expect(chip.textContent).toBe('⚠ 3 problems');
     expect(row('old-linux-box').queryByText(/too old for pull requests/)).toBeNull();
     expect(row("Ben's MacBook").queryByRole('button', { name: /problem/ })).toBeNull();
 
@@ -295,7 +295,15 @@ describe('machines page (M2-T11)', () => {
     };
     await renderPage(api);
     expect(screen.queryByText(/too old for pull requests/)).toBeNull();
-    expect(row('old-linux-box').getByRole('button', { name: /^1 problem on/ })).toBeTruthy();
+    expect(row('old-linux-box').getByRole('button', { name: /^2 problems on/ })).toBeTruthy();
+  });
+
+  it('07: a machine low on disk has a problem; the drawer says what the last cleanup did', async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Details of old-linux-box' }));
+    const drawer = within(screen.getByRole('dialog', { name: 'Machine old-linux-box' }));
+    const problems = within(drawer.getByRole('region', { name: 'Problems' }));
+    expect(problems.getByText(/Low disk: 40 GB free of 932 GB\. The last cleanup/)).toBeTruthy();
   });
 
   it('WF-T02: a machine with no git identity has a problem chip; the drawer has the fix', async () => {

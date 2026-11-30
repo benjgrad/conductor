@@ -178,6 +178,7 @@ impl Run {
                 cpu_free: 4.0,
                 mem_free_mb: 8192,
                 disk_free_mb: 50_000,
+                disk_total_mb: 100_000,
             })),
         };
         let env2 = env.clone();

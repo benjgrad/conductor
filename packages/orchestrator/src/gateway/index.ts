@@ -57,6 +57,7 @@ import { handleAssistantResult, onAssistantJobAck } from '../advisor/insights.js
 import { authenticateMachine } from './auth.js';
 import { engineEventForSessionEvent } from './events.js';
 import { ingestAlert, ingestInventory } from './inventory.js';
+import { worktreeStatus } from './worktree-status.js';
 import type { MachineSockets } from './revoke.js';
 import { sendFrame, SocketTransport } from './transport.js';
 
@@ -470,6 +471,8 @@ class Gateway implements DaemonGateway {
       case 'transcript':
         this.onTranscript(machineId, msg);
         return;
+      case 'worktree_status_request':
+        return this.onWorktreeStatusRequest(conn, msg);
       case 'permission_request':
         return this.onPermissionRequest(conn, machineId, msg);
       case 'assistant_result':
@@ -492,6 +495,25 @@ class Gateway implements DaemonGateway {
         );
         return;
     }
+  }
+
+  // ------------------------------------------------------------------ worktree cleanup (07)
+
+  /** The daemon's cleanup pass asks what the server knows of its worktrees' sessions. */
+  private async onWorktreeStatusRequest(
+    conn: Conn,
+    msg: Msg<'worktree_status_request'>,
+  ): Promise<void> {
+    const sessions = await worktreeStatus(this.db, conn.accountId, msg.payload.session_ids);
+    if (!this.live(conn)) return;
+    this.reply(conn, {
+      type: 'worktree_status',
+      msg_id: randomUUID(),
+      seq: null,
+      session_id: null,
+      fencing_token: null,
+      payload: { request_id: msg.payload.request_id, sessions },
+    });
   }
 
   // ------------------------------------------------------------------ transcripts (ADR-0008)
@@ -698,6 +720,18 @@ class Gateway implements DaemonGateway {
           WHERE id = $1 AND revoked_at IS NULL`,
         [machineId, Math.floor(p.cpu_free), p.mem_free_mb, p.disk_free_mb],
       );
+      // 07 §Worktree cleanup: the disk and the last cleanup pass (a newer daemon only).
+      if (m.rowCount !== 0 && p.disk !== undefined) {
+        await tx.query(
+          `UPDATE machine SET disk_total_mb = $2, disk_low = $3, last_cleanup = $4 WHERE id = $1`,
+          [
+            machineId,
+            p.disk.total_mb,
+            p.disk.low,
+            p.disk.last_cleanup === undefined ? null : JSON.stringify(p.disk.last_cleanup),
+          ],
+        );
+      }
       if (m.rowCount === 0 || ids.length === 0) return { stale: [], held: [] };
       // Lease renewal: only sessions this machine holds under their current token (04 §Leases).
       const renewed = await tx.query<{ id: string; fencing_token: string }>(

@@ -29,6 +29,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::attachments;
+use crate::cleanup::{PassCtx, ServerStatus, StatusSource, run_pass};
+use conductor_protocol::CleanupTrigger;
 use conductor_protocol::StartSessionPayloadAttachmentsItem as AttachmentRef;
 use conductor_protocol::tool_policy::{forces_dont_ask, resolve_tool_policy};
 use conductor_protocol::{
@@ -39,7 +41,8 @@ use conductor_protocol::{
     NO_CONVERSATION_REASON, NO_OUTCOME_OUTPUT_CHARS, OrchestratorToDaemon, PROTOCOL_VERSION,
     PermissionDecisionPayload, RunActionPayload, RunActionPayloadAction, RunCmdPayload,
     STDERR_TAIL_CHARS, STDERR_TAIL_LINES, SendInputPayload, SendMessagePayload,
-    SessionEventPayload, StartSessionPayload, TranscriptPayload, auth::daemon_auth_header_value,
+    SessionEventPayload, StartSessionPayload, TranscriptPayload, WorktreeStatusPayloadSessionsItem,
+    auth::daemon_auth_header_value,
 };
 
 /// 06 §Attachments (chat): a message's attachment refs as the ones a start carries (the same
@@ -110,6 +113,14 @@ pub const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const NO_OUTCOME_NUDGE: &str =
     "You must finish by calling complete_state with your result, or ask_user if you need a human";
 
+/// 07 §Worktree cleanup: the first pass runs this long after the first `registered`, so the server
+/// can answer its `worktree_status_request` and startup isn't slowed by it.
+pub const CLEANUP_FIRST_DELAY_MS: u64 = 2 * 60_000;
+/// A low-disk pass runs at most this often.
+pub const CLEANUP_DISK_LOW_MIN_GAP: Duration = Duration::from_secs(60 * 60);
+/// How long a pass waits for one `worktree_status` reply before it keeps everything.
+pub const WORKTREE_STATUS_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Give up waiting for a reply to request_work after this long.
 pub const REQUEST_WORK_TIMEOUT_MS: u64 = 30_000;
 
@@ -172,6 +183,9 @@ pub struct DaemonOptions {
     /// Test seams: `UPDATE_MAX_DRAIN_MS` and `UPDATE_TRIAL_REGISTER_MS` (the defaults).
     pub update_max_drain_ms: Option<u64>,
     pub update_trial_register_ms: Option<u64>,
+    /// Test seam: the delay from the first `registered` to the first cleanup pass (default
+    /// [`CLEANUP_FIRST_DELAY_MS`]).
+    pub cleanup_first_delay_ms: Option<u64>,
 }
 
 impl DaemonOptions {
@@ -196,6 +210,7 @@ impl DaemonOptions {
             on_restart_for_update: None,
             update_max_drain_ms: None,
             update_trial_register_ms: None,
+            cleanup_first_delay_ms: None,
         }
     }
 }
@@ -334,6 +349,23 @@ struct State {
     rescan_watch: Option<AbortHandle>,
     /// ADR-0021 (MR-T14a): staging, draining, the trial timer.
     update: updating::UpdateState,
+    /// 07 §Worktree cleanup: see [`CleanupState`].
+    cleanup: CleanupState,
+}
+
+/// The cleanup pass's state (07 §Worktree cleanup).
+#[derive(Default)]
+struct CleanupState {
+    /// The next scheduled pass; None until the first `registered`.
+    timer: Option<Timer>,
+    /// A pass is running (never two at once).
+    running: bool,
+    /// When the last pass started (the low-disk gap).
+    last_started: Option<tokio::time::Instant>,
+    /// The last finished pass, for `heartbeat.disk.last_cleanup`.
+    last_report: Option<Value>,
+    /// `worktree_status_request` replies awaited, by request_id.
+    waiters: HashMap<Uuid, tokio::sync::oneshot::Sender<Vec<WorktreeStatusPayloadSessionsItem>>>,
 }
 
 impl State {
@@ -399,6 +431,7 @@ struct Core {
     on_restart_for_update: OnRestartForUpdate,
     update_max_drain_ms: u64,
     update_trial_register_ms: u64,
+    cleanup_first_delay_ms: u64,
     /// The update policy's clock (tokio time, so paused-clock tests can drive it).
     clock_start: tokio::time::Instant,
     state: Mutex<State>,
@@ -406,6 +439,57 @@ struct Core {
 
 /// The WS handlers: a weak link back to the core.
 struct Link(Weak<Core>);
+
+/// 07 §Worktree cleanup: server statuses through `worktree_status_request`. Unregistered, a
+/// timeout or a dropped link answer nothing (every worktree is kept).
+struct DaemonStatus(Weak<Core>);
+
+impl StatusSource for DaemonStatus {
+    fn statuses(
+        &self,
+        ids: Vec<Uuid>,
+    ) -> futures_util::future::BoxFuture<'_, HashMap<Uuid, ServerStatus>> {
+        Box::pin(async move {
+            let Some(core) = self.0.upgrade() else {
+                return HashMap::new();
+            };
+            let request_id = Uuid::new_v4();
+            let rx = {
+                let mut st = core.lock();
+                if !st.registered || st.stopped {
+                    return HashMap::new();
+                }
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                st.cleanup.waiters.insert(request_id, tx);
+                core.send_machine(
+                    "worktree_status_request",
+                    json!({ "request_id": request_id, "session_ids": ids }),
+                );
+                rx
+            };
+            drop(core);
+            let got = tokio::time::timeout(WORKTREE_STATUS_TIMEOUT, rx).await;
+            if let Some(core) = self.0.upgrade() {
+                core.lock().cleanup.waiters.remove(&request_id);
+            }
+            match got {
+                Ok(Ok(items)) => items
+                    .into_iter()
+                    .map(|i| {
+                        (
+                            i.session_id,
+                            ServerStatus {
+                                ticket_status: i.ticket_status,
+                                active: i.active,
+                            },
+                        )
+                    })
+                    .collect(),
+                _ => HashMap::new(),
+            }
+        })
+    }
+}
 
 impl WsHandlers for Link {
     fn on_open(&self) {
@@ -742,6 +826,8 @@ impl Core {
 
     fn on_close(&self, st: &mut State) {
         st.registered = false;
+        // Pending worktree_status replies won't come: their passes keep everything.
+        st.cleanup.waiters.clear();
         self.inventory.on_disconnected();
         for t in [
             st.heartbeat_timer.take(),
@@ -825,6 +911,11 @@ impl Core {
             }
             OrchestratorToDaemon::UpdateAvailable { payload, .. } => {
                 self.on_update_available(&mut st, payload);
+            }
+            OrchestratorToDaemon::WorktreeStatus { payload, .. } => {
+                if let Some(tx) = st.cleanup.waiters.remove(&payload.request_id) {
+                    let _ = tx.send(payload.sessions);
+                }
             }
             OrchestratorToDaemon::FetchTranscript { payload, .. } => {
                 drop(st);
@@ -1003,6 +1094,10 @@ impl Core {
             }
             self.send_heartbeat(&mut st);
             self.update_on_registered(&mut st);
+            if st.cleanup.timer.is_none() && !st.cleanup.running {
+                let ms = self.cleanup_first_delay_ms;
+                self.schedule_cleanup(&mut st, ms);
+            }
         }
         self.inventory.on_registered().await;
         self.send_repo_inventory(true).await;
@@ -1045,6 +1140,26 @@ impl Core {
         // ADR-0021 §2.2: the orchestrator shows the machine as draining (updating).
         if let Some(d) = self.draining_payload(st) {
             payload["draining"] = d;
+        }
+        // 07 §Worktree cleanup: low disk runs a pass early, and shows on the Machines page.
+        let low = self.disk_low(res.disk_free_mb, res.disk_total_mb);
+        let mut disk = json!({ "total_mb": res.disk_total_mb, "low": low });
+        if let Some(r) = &st.cleanup.last_report {
+            disk["last_cleanup"] = r.clone();
+        }
+        payload["disk"] = disk;
+        if low
+            && !st.cleanup.running
+            && st
+                .cleanup
+                .last_started
+                .is_none_or(|t| t.elapsed() >= CLEANUP_DISK_LOW_MIN_GAP)
+        {
+            self.log(&format!(
+                "cleanup: free disk is {} MB of {} MB, under the threshold: cleaning up now",
+                res.disk_free_mb, res.disk_total_mb
+            ));
+            self.start_cleanup(st, CleanupTrigger::DiskLow);
         }
         self.send_machine("heartbeat", payload);
         let ms = st.heartbeat_ms;
@@ -3366,6 +3481,93 @@ impl Core {
         ]
     }
 
+    // ============================================================ cleanup (07)
+
+    /// The cleanup settings from `config.json` (re-read each pass, like the roots); defaults when
+    /// it can't be read.
+    fn cleanup_config(&self) -> crate::config::CleanupConfig {
+        match crate::config::read_file_config(&self.config.root_dir) {
+            Ok(c) => c.cleanup,
+            Err(e) => {
+                self.log(&format!("cleanup: {e}; using the default settings"));
+                crate::config::CleanupConfig::default()
+            }
+        }
+    }
+
+    /// Free disk under `cleanup.disk_low_percent` of the total (never when the total is unknown).
+    fn disk_low(&self, free_mb: u64, total_mb: u64) -> bool {
+        // Every heartbeat: read quietly (a broken file is logged by the pass).
+        let pct = crate::config::read_file_config(&self.config.root_dir)
+            .map(|c| c.cleanup)
+            .unwrap_or_default()
+            .disk_low_percent;
+        total_mb > 0 && pct > 0 && free_mb.saturating_mul(100) < total_mb.saturating_mul(pct)
+    }
+
+    fn schedule_cleanup(&self, st: &mut State, ms: u64) {
+        if let Some(t) = st.cleanup.timer.take() {
+            t.cancel();
+        }
+        st.cleanup.timer = Some(self.after(st, ms, |c, st, id| {
+            if st.cleanup.timer.as_ref().is_some_and(|t| t.id == id) {
+                st.cleanup.timer = None;
+                c.start_cleanup(st, CleanupTrigger::Scheduled);
+            }
+        }));
+    }
+
+    /// Any of these sessions is running, starting or holds a work assignment here.
+    fn sessions_busy(st: &State, owners: &[String]) -> bool {
+        owners
+            .iter()
+            .filter_map(|s| Uuid::parse_str(s).ok())
+            .any(|u| st.is_busy(&u) || st.assignments.contains_key(&u))
+    }
+
+    /// Start a pass in the background unless one runs; the next scheduled one follows it.
+    fn start_cleanup(&self, st: &mut State, trigger: CleanupTrigger) {
+        if st.cleanup.running || st.stopped {
+            return;
+        }
+        let Some(core) = self.arc() else {
+            return;
+        };
+        let cfg = self.cleanup_config();
+        if !cfg.enabled {
+            let ms = cfg.interval_hours * 3_600_000;
+            self.schedule_cleanup(st, ms);
+            return;
+        }
+        st.cleanup.running = true;
+        st.cleanup.last_started = Some(tokio::time::Instant::now());
+        tokio::spawn(async move {
+            let weak = core.me.clone();
+            let ctx = PassCtx {
+                root: core.config.root_dir.clone(),
+                workspace: core.workspace.clone(),
+                store: core.store.clone(),
+                config: cfg.clone(),
+                trigger,
+                now_ms: crate::cleanup::now_ms(),
+                busy: Arc::new(move |owners: &[String]| {
+                    weak.upgrade()
+                        .is_some_and(|c| Core::sessions_busy(&c.lock(), owners))
+                }),
+                log: core.log.clone(),
+            };
+            let report = run_pass(&ctx, &DaemonStatus(core.me.clone())).await;
+            let mut st = core.lock();
+            st.cleanup.running = false;
+            st.cleanup.last_report = Some(report.wire());
+            if !st.stopped {
+                core.schedule_cleanup(&mut st, cfg.interval_hours * 3_600_000);
+                // Report it now, not on the next tick (send_heartbeat restarts the interval).
+                core.send_heartbeat(&mut st);
+            }
+        });
+    }
+
     fn stop(&self, kill_sessions: bool) {
         self.ws.stop();
         let mut st = self.lock();
@@ -3379,6 +3581,9 @@ impl Core {
             t.cancel();
         }
         self.update_stop(&mut st);
+        if let Some(t) = st.cleanup.timer.take() {
+            t.cancel();
+        }
         if kill_sessions {
             // ADR-0023: every held permission prompt is denied before its process is stopped.
             for p in &st.sent_permissions {
@@ -3579,6 +3784,7 @@ impl Daemon {
                 update_trial_register_ms: o
                     .update_trial_register_ms
                     .unwrap_or(conductor_protocol::UPDATE_TRIAL_REGISTER_MS),
+                cleanup_first_delay_ms: o.cleanup_first_delay_ms.unwrap_or(CLEANUP_FIRST_DELAY_MS),
                 clock_start: tokio::time::Instant::now(),
                 state: Mutex::new(State {
                     registered: false,
@@ -3601,6 +3807,7 @@ impl Daemon {
                     next_id: 0,
                     rescan_watch: None,
                     update: updating::UpdateState::default(),
+                    cleanup: CleanupState::default(),
                 }),
             }
         });

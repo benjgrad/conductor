@@ -2,6 +2,7 @@ import {
   cliVersionAtLeast,
   GH_MIN_VERSION,
   type BoardCardRouting,
+  type CleanupReport,
   type MachineCannotTake,
   type MachineDetail,
 } from '@conductor/shared';
@@ -43,7 +44,7 @@ export const GIT_IDENTITY_MISSING_TEXT =
 
 /** UXR-48: one thing wrong with a machine; the table shows a count, the drawer the text. */
 export interface MachineProblem {
-  key: 'gh-too-old' | 'git-identity';
+  key: 'gh-too-old' | 'git-identity' | 'disk-low';
   /** A few words (the chip's tooltip). */
   summary: string;
   /** The full text, with the fix. */
@@ -54,8 +55,44 @@ export interface MachineProblem {
  * The machine's problems, in a fixed order. gh's version is only in the detail, so without one a
  * row can only show the git identity problem.
  */
+/** `412 GB` / `840 MB`. */
+function mbText(mb: number): string {
+  return mb >= 1024 ? `${Math.round(mb / 1024)} GB` : `${mb} MB`;
+}
+
+/**
+ * 07 §Worktree cleanup: the daemon reports free disk below its `cleanup.disk_low_percent`; what
+ * its last cleanup pass did, and what the owner can do.
+ */
+export function diskLowText(m: {
+  disk_free_mb?: number | null | undefined;
+  disk_total_mb?: number | null | undefined;
+  last_cleanup?: CleanupReport | null | undefined;
+}): string {
+  const free =
+    m.disk_free_mb != null && m.disk_total_mb != null && m.disk_total_mb > 0
+      ? `Low disk: ${mbText(m.disk_free_mb)} free of ${mbText(m.disk_total_mb)}.`
+      : 'Low disk.';
+  const c = m.last_cleanup;
+  const pass = c
+    ? ` The last cleanup (${c.at.slice(0, 16).replace('T', ' ')} UTC) removed ${c.removed} ` +
+      `worktree${c.removed === 1 ? '' : 's'} and freed ${mbText(c.freed_mb)}; ${c.kept} kept ` +
+      '(the daemon log says why).'
+    : '';
+  return (
+    `${free}${pass} Free space on the machine, or lower cleanup.worktree_retention_days in ` +
+    '~/.conductor/config.json.'
+  );
+}
+
 export function machineProblems(
-  m: { git_identity_missing?: boolean | null | undefined },
+  m: {
+    git_identity_missing?: boolean | null | undefined;
+    disk_low?: boolean | null | undefined;
+    disk_free_mb?: number | null | undefined;
+    disk_total_mb?: number | null | undefined;
+    last_cleanup?: CleanupReport | null | undefined;
+  },
   detail?: Pick<MachineDetail, 'capabilities'>,
 ): MachineProblem[] {
   const problems: MachineProblem[] = [];
@@ -69,6 +106,9 @@ export function machineProblems(
       summary: 'No git identity',
       text: GIT_IDENTITY_MISSING_TEXT,
     });
+  }
+  if (m.disk_low === true) {
+    problems.push({ key: 'disk-low', summary: 'Low disk', text: diskLowText(m) });
   }
   return problems;
 }

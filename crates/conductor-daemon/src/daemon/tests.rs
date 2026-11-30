@@ -25,6 +25,7 @@ use crate::test_support::fake_orchestrator::{FakeOrchestrator, message_type};
 mod append_tail;
 mod assistant_job;
 mod bug1;
+mod cleanup;
 mod conditions;
 mod dedupe_seq;
 mod inventory_link;
@@ -126,6 +127,8 @@ pub struct Make {
     pub on_restart: Option<OnRestartForUpdate>,
     pub max_drain_ms: Option<u64>,
     pub trial_register_ms: Option<u64>,
+    /// 07 §Worktree cleanup: the first pass's delay after `registered`.
+    pub cleanup_delay_ms: Option<u64>,
 }
 
 /// One test's temp dir, fixture repo, fake orchestrator and daemons.
@@ -172,6 +175,7 @@ impl Ctx {
                 cpu_free: 4.0,
                 mem_free_mb: 8000,
                 disk_free_mb: 50_000,
+                disk_total_mb: 100_000,
             })),
             daemons: Mutex::new(Vec::new()),
         }
@@ -276,6 +280,7 @@ impl Ctx {
         o.on_restart_for_update = m.on_restart.take();
         o.update_max_drain_ms = m.max_drain_ms;
         o.update_trial_register_ms = m.trial_register_ms;
+        o.cleanup_first_delay_ms = m.cleanup_delay_ms;
         let d = Daemon::new(o).unwrap();
         self.daemons.lock().unwrap().push(d.clone());
         d.start();

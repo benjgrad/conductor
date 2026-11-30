@@ -40,6 +40,13 @@ let n = 0;
 const id = () => `00000000-0000-4000-8000-${(++n).toString(16).padStart(12, '0')}`;
 
 /** M2-T29 (ADR-0023): fixed ids, so adding these fixtures shifts no other fixture's msg_id. */
+/** 07 §Worktree cleanup: fixed ids, so adding these fixtures doesn't renumber the others. */
+export const CLEANUP_FIXTURE_IDS = {
+  requestMsg: '00000000-0000-4000-8000-00000000c001',
+  replyMsg: '00000000-0000-4000-8000-00000000c002',
+  request: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
+} as const;
+
 export const PERMISSION_FIXTURE_IDS = {
   request: '4f3e2d1c-0b9a-4876-9543-210fedcba987',
   requestMsg: '00000000-0000-4000-8000-0000000a0001',
@@ -239,6 +246,11 @@ export const DAEMON_FIXTURES: {
       mem_free_mb: 12000,
       disk_free_mb: 199000,
       sessions: [{ session_id: S, fencing_token: 1 }],
+      disk: {
+        total_mb: 953_869,
+        low: false,
+        last_cleanup: { at: TS, trigger: 'scheduled', removed: 12, kept: 3, freed_mb: 14_336 },
+      },
     },
   },
   inventory: {
@@ -361,6 +373,14 @@ export const DAEMON_FIXTURES: {
       },
       result: INSIGHT_RESULT,
     },
+  },
+  worktree_status_request: {
+    type: 'worktree_status_request',
+    msg_id: CLEANUP_FIXTURE_IDS.requestMsg,
+    seq: null,
+    session_id: null,
+    fencing_token: null,
+    payload: { request_id: CLEANUP_FIXTURE_IDS.request, session_ids: [S] },
   },
 };
 
@@ -548,6 +568,17 @@ export const ORCHESTRATOR_FIXTURES: {
       file: `conductor-daemon-${UPDATE_VERSION}.tgz`,
       sha256: UPDATE_SHA256,
       size: 12_345_678,
+    },
+  },
+  worktree_status: {
+    type: 'worktree_status',
+    msg_id: CLEANUP_FIXTURE_IDS.replyMsg,
+    seq: null,
+    session_id: null,
+    fencing_token: null,
+    payload: {
+      request_id: CLEANUP_FIXTURE_IDS.request,
+      sessions: [{ session_id: S, ticket_status: 'done', active: false }],
     },
   },
 };

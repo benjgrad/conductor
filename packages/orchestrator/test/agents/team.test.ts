@@ -223,7 +223,8 @@ describe('agent assignment in the claim (UX-13a)', () => {
     await finish(ticket);
     // Meanwhile its agent is busy on another ticket, and a free teammate is waiting.
     await busyWith(a, agent.id);
-    await hire(a, 'Zuri', '2020-01-01T00:00:00Z', null);
+    // Never the busy agent's own name: the pool can hand out 'Zuri' to the first claim.
+    await hire(a, agent.name === 'Zuri' ? 'Yara' : 'Zuri', '2020-01-01T00:00:00Z', null);
 
     const reopened = await reopenSession(db.pool, first.sessionId, 'one more thing');
     expect(reopened.status).toBe('reopened');

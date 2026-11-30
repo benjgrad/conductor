@@ -656,7 +656,8 @@ describe('collapsible columns (UX-9)', () => {
     expect(button.querySelector('.count')!.textContent).toBe('2');
     // The strip's track: the last column (Done) is narrow, the others keep their width.
     expect(tracks(container).split(' ').at(-1)).toBe('var(--column-strip-width)');
-    expect(tracks(container).split('minmax(220px, 1fr)')).toHaveLength(6);
+    // Seven columns (06 §Backlog adds Backlog): six wide tracks and the strip.
+    expect(tracks(container).split('minmax(220px, 1fr)')).toHaveLength(7);
 
     // FR-2: the strip is the button, so clicking it expands the column.
     fireEvent.click(button);
@@ -681,7 +682,7 @@ describe('collapsible columns (UX-9)', () => {
     localStorage.setItem(KEY, JSON.stringify(['gone', 'done', 7]));
     const { container, unmount } = renderBoard([done(1)]);
     expect(toggle('Done').getAttribute('aria-expanded')).toBe('false');
-    expect(container.querySelectorAll('section.column')).toHaveLength(6);
+    expect(container.querySelectorAll('section.column')).toHaveLength(7);
     expect(container.querySelector('[data-column="gone"]')).toBeNull();
     expect(container.querySelectorAll('.column.collapsed')).toHaveLength(1);
     // Saving keeps only the columns there are.
@@ -753,7 +754,7 @@ describe('collapsible columns (UX-9)', () => {
   it('NFR-1: each toggle is a native button that keeps focus when it toggles', () => {
     renderBoard([done(1)]);
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('.column-toggle')];
-    expect(buttons).toHaveLength(6);
+    expect(buttons).toHaveLength(7);
     for (const b of buttons) {
       // A <button type="button"> without tabindex: Tab reaches it, Enter/Space click it.
       expect(b.type).toBe('button');

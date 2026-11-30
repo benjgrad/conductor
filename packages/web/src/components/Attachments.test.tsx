@@ -209,8 +209,9 @@ describe('TicketEditor attachments', () => {
     expect(patches[0]!.remove_attachment_ids).toEqual([first.id]);
     expect(patches[0]!.add_attachment_ids).toHaveLength(1);
     const after = await api.getTicket(
-      (await api.getBoard()).columns[0]!.cards.find((c) => c.title === 'Queued with video')!
-        .ticket_id,
+      (await api.getBoard()).columns
+        .find((c) => c.id === 'queued')!
+        .cards.find((c) => c.title === 'Queued with video')!.ticket_id,
     );
     expect(after.attachments?.map((a) => a.name)).toEqual(['new.png']);
   });

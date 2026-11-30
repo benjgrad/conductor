@@ -36,9 +36,9 @@ describe('a queued ticket', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Skip permissions for this ticket?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Skip permissions' }));
     await section.findByText(/This ticket's agents skip permission checks/);
-    const id = (await api.getBoard()).columns[0]!.cards.find(
-      (c) => c.title === 'Queued idea',
-    )!.ticket_id;
+    const id = (await api.getBoard()).columns
+      .find((c) => c.id === 'queued')!
+      .cards.find((c) => c.title === 'Queued idea')!.ticket_id;
     expect((await api.getTicket(id)).skip_permissions).toBe(true);
     fireEvent.change(select, { target: { value: 'off' } });
     await waitFor(async () => expect((await api.getTicket(id)).skip_permissions).toBe(false));
@@ -55,7 +55,9 @@ describe('a queued ticket', () => {
     fireEvent.click(form.getByRole('button', { name: 'Save' }));
     await panel.findByRole('heading', { name: 'Sharper idea' });
     const board = await api.getBoard();
-    expect(board.columns[0]!.cards.some((c) => c.title === 'Sharper idea')).toBe(true);
+    expect(
+      board.columns.find((c) => c.id === 'queued')!.cards.some((c) => c.title === 'Sharper idea'),
+    ).toBe(true);
   });
 
   it('says so when the ticket changed since it was opened', async () => {
@@ -169,6 +171,42 @@ describe('a queued ticket: routing, priority, cancel (UXR-34, UXR-42, UXR-86)', 
     fireEvent.click(panel.getByRole('button', { name: 'Reopen ticket' }));
     await panel.findByRole('button', { name: 'Cancel ticket…' });
     expect(reopens).toEqual([id]);
+    expect((await api.getTicket(id)).status).toBe('ready');
+  });
+});
+
+describe('06 §Backlog: Move to backlog / Move to queue', () => {
+  it('moves a queued ticket to the backlog and back, through the API', async () => {
+    const calls: string[] = [];
+    const { api, panel } = await openQueued((api) => {
+      const toBacklog = api.moveToBacklog.bind(api);
+      const toQueue = api.moveToQueue.bind(api);
+      api.moveToBacklog = (id) => {
+        calls.push(`backlog ${id}`);
+        return toBacklog(id);
+      };
+      api.moveToQueue = (id) => {
+        calls.push(`queue ${id}`);
+        return toQueue(id);
+      };
+    });
+    expect(panel.queryByRole('button', { name: 'Move to queue' })).toBeNull();
+    fireEvent.click(panel.getByRole('button', { name: 'Move to backlog' }));
+    await panel.findByRole('button', { name: 'Move to queue' });
+    expect(panel.getByText(/In the backlog: no agent picks it up/)).toBeTruthy();
+    expect(panel.queryByRole('button', { name: 'Move to backlog' })).toBeNull();
+    // Still cancellable, and its priority can still change.
+    expect(panel.getByRole('button', { name: 'Cancel ticket…' })).toBeTruthy();
+    expect(panel.getByRole('button', { name: 'Raise priority' })).toBeTruthy();
+    const id = calls[0]!.split(' ')[1]!;
+    expect((await api.getTicket(id)).status).toBe('backlog');
+    expect(
+      (await api.getBoard()).columns.find((c) => c.id === 'backlog')!.cards.map((c) => c.ticket_id),
+    ).toEqual([id]);
+
+    fireEvent.click(panel.getByRole('button', { name: 'Move to queue' }));
+    await panel.findByRole('button', { name: 'Move to backlog' });
+    expect(calls).toEqual([`backlog ${id}`, `queue ${id}`]);
     expect((await api.getTicket(id)).status).toBe('ready');
   });
 });

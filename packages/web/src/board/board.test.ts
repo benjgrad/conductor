@@ -37,6 +37,7 @@ const col = (s: BoardState, id: string) => boardColumns(s).find((c) => c.id === 
 describe('columns (ADR-0010: the conductor states, Queued first)', () => {
   it('defaults to conductor v1’s columns, in order', () => {
     expect(boardColumns(EMPTY_BOARD).map((c) => [c.id, c.title])).toEqual([
+      ['backlog', 'Backlog'],
       ['queued', 'Queued'],
       ['planning', 'Planning'],
       ['implementing', 'Implementing'],
@@ -63,7 +64,7 @@ describe('columns (ADR-0010: the conductor states, Queued first)', () => {
     expect(s.lastEventId).toBe(7);
   });
 
-  it('every card in exactly one column; an unknown column id falls back to the first', () => {
+  it('every card in exactly one column; an unknown column id falls back to Queued', () => {
     const cards = [
       card({ title: 'new' }),
       card({ status: 'running', column: 'implementing', title: 'impl' }),

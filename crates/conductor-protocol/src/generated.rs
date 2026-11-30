@@ -1259,6 +1259,66 @@ impl<'de> ::serde::Deserialize<'de> for CapabilityName {
 pub struct ClaudeSessionIdEventData {
     pub id: ::std::string::String,
 }
+///`CleanupReport`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct CleanupReport {
+    pub at: IsoDateTime,
+    pub freed_mb: i64,
+    pub kept: i64,
+    pub removed: i64,
+    pub trigger: CleanupTrigger,
+}
+///`CleanupTrigger`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CleanupTrigger {
+    #[serde(rename = "scheduled")]
+    Scheduled,
+    #[serde(rename = "disk_low")]
+    DiskLow,
+}
+impl ::std::fmt::Display for CleanupTrigger {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Scheduled => f.write_str("scheduled"),
+            Self::DiskLow => f.write_str("disk_low"),
+        }
+    }
+}
+impl ::std::str::FromStr for CleanupTrigger {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "scheduled" => Ok(Self::Scheduled),
+            "disk_low" => Ok(Self::DiskLow),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CleanupTrigger {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CleanupTrigger {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///`ClosePrArgs`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct ClosePrArgs {
@@ -2585,6 +2645,15 @@ pub enum DaemonToOrchestrator {
         seq: i64,
         session_id: (),
     },
+    #[serde(rename = "worktree_status_request")]
+    WorktreeStatusRequest {
+        fencing_token: (),
+        msg_id: ::uuid::Uuid,
+        payload: WorktreeStatusRequestPayload,
+        #[serde(deserialize_with = "::std::option::Option::deserialize")]
+        seq: ::std::option::Option<i64>,
+        session_id: (),
+    },
 }
 ///`EnrollRequest`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
@@ -3238,11 +3307,21 @@ impl ::std::convert::From<::serde_json::Map<::std::string::String, ::serde_json:
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct HeartbeatPayload {
     pub cpu_free: f64,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub disk: ::std::option::Option<HeartbeatPayloadDisk>,
     pub disk_free_mb: i64,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub draining: ::std::option::Option<HeartbeatPayloadDraining>,
     pub mem_free_mb: i64,
     pub sessions: ::std::vec::Vec<HeartbeatPayloadSessionsItem>,
+}
+///`HeartbeatPayloadDisk`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct HeartbeatPayloadDisk {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub last_cleanup: ::std::option::Option<CleanupReport>,
+    pub low: bool,
+    pub total_mb: i64,
 }
 ///`HeartbeatPayloadDraining`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
@@ -4511,6 +4590,14 @@ pub enum OrchestratorToDaemon {
         fencing_token: (),
         msg_id: ::uuid::Uuid,
         payload: UpdateAvailablePayload,
+        seq: (),
+        session_id: (),
+    },
+    #[serde(rename = "worktree_status")]
+    WorktreeStatus {
+        fencing_token: (),
+        msg_id: ::uuid::Uuid,
+        payload: WorktreeStatusPayload,
         seq: (),
         session_id: (),
     },
@@ -6422,6 +6509,73 @@ pub struct StartedEventDataPortRange {
     pub base: ::std::num::NonZeroU64,
     pub count: ::std::num::NonZeroU64,
 }
+///`TicketStatus`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum TicketStatus {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "claimed")]
+    Claimed,
+    #[serde(rename = "in_progress")]
+    InProgress,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+}
+impl ::std::fmt::Display for TicketStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Ready => f.write_str("ready"),
+            Self::Claimed => f.write_str("claimed"),
+            Self::InProgress => f.write_str("in_progress"),
+            Self::Done => f.write_str("done"),
+            Self::Failed => f.write_str("failed"),
+            Self::Cancelled => f.write_str("cancelled"),
+        }
+    }
+}
+impl ::std::str::FromStr for TicketStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "ready" => Ok(Self::Ready),
+            "claimed" => Ok(Self::Claimed),
+            "in_progress" => Ok(Self::InProgress),
+            "done" => Ok(Self::Done),
+            "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for TicketStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TicketStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///`TranscriptChunk`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct TranscriptChunk {
@@ -6792,6 +6946,25 @@ impl ::std::convert::TryFrom<::std::string::String> for WorkingCopyMode {
         value.parse()
     }
 }
+///`WorktreeStatusPayload`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct WorktreeStatusPayload {
+    pub request_id: ::uuid::Uuid,
+    pub sessions: ::std::vec::Vec<WorktreeStatusPayloadSessionsItem>,
+}
+///`WorktreeStatusPayloadSessionsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct WorktreeStatusPayloadSessionsItem {
+    pub active: bool,
+    pub session_id: ::uuid::Uuid,
+    pub ticket_status: TicketStatus,
+}
+///`WorktreeStatusRequestPayload`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct WorktreeStatusRequestPayload {
+    pub request_id: ::uuid::Uuid,
+    pub session_ids: ::std::vec::Vec<::uuid::Uuid>,
+}
 /// Generation of default values for serde.
 pub mod defaults {
     pub(super) fn condition_cmd_needs() -> super::ConditionNeeds {
@@ -6933,6 +7106,7 @@ pub const UPDATE_MAX_DRAIN_ATTEMPTS: usize = 3;
 pub const UPDATE_MAX_DRAIN_MS: u64 = 21600000;
 pub const UPDATE_MAX_TRIAL_ATTEMPTS: usize = 2;
 pub const UPDATE_TRIAL_REGISTER_MS: u64 = 120000;
+pub const WORKTREE_STATUS_MAX: usize = 500;
 
 // ---------------------------------------------------- tool-policy.json
 /// One `tools` alias's ToolPolicy fragment (`workflow/tools.ts`).

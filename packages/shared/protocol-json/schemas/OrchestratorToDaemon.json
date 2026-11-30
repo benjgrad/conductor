@@ -542,6 +542,40 @@
         "fencing_token",
         "payload"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "worktree_status"
+        },
+        "msg_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "seq": {
+          "type": "null"
+        },
+        "session_id": {
+          "type": "null"
+        },
+        "fencing_token": {
+          "type": "null"
+        },
+        "payload": {
+          "$ref": "#/definitions/WorktreeStatusPayload"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "seq",
+        "session_id",
+        "fencing_token",
+        "payload"
+      ]
     }
   ],
   "definitions": {
@@ -1376,6 +1410,56 @@
         "file",
         "sha256",
         "size"
+      ]
+    },
+    "WorktreeStatusPayload": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "sessions": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "ticket_status": {
+                "$ref": "#/definitions/TicketStatus"
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "session_id",
+              "ticket_status",
+              "active"
+            ]
+          }
+        }
+      },
+      "required": [
+        "request_id",
+        "sessions"
+      ]
+    },
+    "TicketStatus": {
+      "type": "string",
+      "enum": [
+        "ready",
+        "claimed",
+        "in_progress",
+        "done",
+        "failed",
+        "cancelled"
       ]
     }
   }

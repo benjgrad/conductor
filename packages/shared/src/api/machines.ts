@@ -7,6 +7,7 @@ import {
 } from '../domain.js';
 import { RepoRuleListSchema } from '../machines/repo-rules.js';
 import { MachineUpdateAlertDtoSchema } from '../machines/update.js';
+import { CleanupReportSchema } from '../protocol/ws.js';
 import { MachineDtoSchema } from './rest.js';
 
 // Machines REST DTOs (M2-T01, ADR-0013 §Enrollment, ADR-0017 §Daemon distribution). The daemon
@@ -89,6 +90,15 @@ export const MachineRowSchema = MachineDtoSchema.extend({
    * inventory yet); absent from older servers ≡ null.
    */
   git_identity_missing: z.boolean().nullable().default(null),
+  /**
+   * 07 §Worktree cleanup: the daemon's last `heartbeat.disk`. `disk_low` = free space is below its
+   * `cleanup.disk_low_percent` (the page shows "Low disk"); `last_cleanup` its last cleanup pass.
+   * null = not reported (an older daemon); absent from older servers ≡ null.
+   */
+  disk_free_mb: z.number().int().nonnegative().nullable().default(null),
+  disk_total_mb: z.number().int().nonnegative().nullable().default(null),
+  disk_low: z.boolean().nullable().default(null),
+  last_cleanup: CleanupReportSchema.nullable().default(null),
   /**
    * ADR-0039: the machine's default for "skip permissions" (a ticket's own setting wins). Absent
    * from older servers ≡ false.

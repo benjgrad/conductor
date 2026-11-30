@@ -68,6 +68,14 @@ export interface MachineRow {
    */
   git_identity_missing: boolean | null;
   /**
+   * 07 §Worktree cleanup (migration 1764300000000): the last `heartbeat.disk`. null = not
+   * reported (an older daemon). Optional only so hand-built rows in tests may leave them out.
+   */
+  disk_total_mb?: number | null;
+  disk_low?: boolean | null;
+  /** A CleanupReport (`heartbeat.disk.last_cleanup`). */
+  last_cleanup?: unknown;
+  /**
    * ADR-0039 (migration 1764000000000): the machine's default for "skip permissions" (a ticket's
    * own setting wins). Optional only so hand-built rows in tests may leave it out (≡ false).
    */

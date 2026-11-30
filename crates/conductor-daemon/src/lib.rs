@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod attachments;
 pub mod claude;
+pub mod cleanup;
 pub mod commands;
 pub mod config;
 pub mod credential;

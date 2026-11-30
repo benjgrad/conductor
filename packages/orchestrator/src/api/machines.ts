@@ -1,9 +1,11 @@
 import {
   API_PATHS,
+  CleanupReportSchema,
   DAEMON_FEATURE_PERMISSION_MODE,
   EnrollRequestSchema,
   MACHINE_CANNOT_TAKE_MAX,
   UpdateMachineRequestSchema,
+  type CleanupReport,
   type MachineCannotTake,
   type EnrollmentTokenCreated,
   type MachineAlertDto,
@@ -102,6 +104,12 @@ const MACHINE_SELECT =
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
+/** The stored `last_cleanup`, or null when absent or not a CleanupReport. */
+function lastCleanup(v: unknown): CleanupReport | null {
+  const r = CleanupReportSchema.safeParse(v);
+  return r.success ? r.data : null;
+}
+
 /**
  * `installUrl`: the origin the upgrade commands use; null (callers without a request, e.g. the MCP
  * tools) leaves them null.
@@ -136,6 +144,11 @@ function toMachineRow(
     upgrade_command: upgradable ? upgradeCommand(installUrl) : null,
     upgrade_command_windows: upgradable ? upgradeCommandWindows(installUrl) : null,
     git_identity_missing: m.git_identity_missing,
+    // 07 §Worktree cleanup: only from a daemon that reports `heartbeat.disk`.
+    disk_free_mb: m.disk_total_mb == null ? null : m.disk_free_mb,
+    disk_total_mb: m.disk_total_mb ?? null,
+    disk_low: m.disk_low ?? null,
+    last_cleanup: lastCleanup(m.last_cleanup),
     // ADR-0039.
     skip_permissions_default: m.skip_permissions_default ?? false,
     skip_permissions_supported: m.features.includes(DAEMON_FEATURE_PERMISSION_MODE),

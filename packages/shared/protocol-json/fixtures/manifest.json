@@ -56,6 +56,13 @@
     "array": false
   },
   {
+    "file": "CLEANUP_FIXTURE_IDS.json",
+    "export": "CLEANUP_FIXTURE_IDS",
+    "key": null,
+    "schema": null,
+    "array": false
+  },
+  {
     "file": "DAEMON_FIXTURES.alert.json",
     "export": "DAEMON_FIXTURES",
     "key": "alert",
@@ -136,6 +143,13 @@
     "file": "DAEMON_FIXTURES.transcript.json",
     "export": "DAEMON_FIXTURES",
     "key": "transcript",
+    "schema": "DaemonToOrchestrator",
+    "array": false
+  },
+  {
+    "file": "DAEMON_FIXTURES.worktree_status_request.json",
+    "export": "DAEMON_FIXTURES",
+    "key": "worktree_status_request",
     "schema": "DaemonToOrchestrator",
     "array": false
   },
@@ -577,6 +591,13 @@
     "file": "ORCHESTRATOR_FIXTURES.work_assignment.json",
     "export": "ORCHESTRATOR_FIXTURES",
     "key": "work_assignment",
+    "schema": "OrchestratorToDaemon",
+    "array": false
+  },
+  {
+    "file": "ORCHESTRATOR_FIXTURES.worktree_status.json",
+    "export": "ORCHESTRATOR_FIXTURES",
+    "key": "worktree_status",
     "schema": "OrchestratorToDaemon",
     "array": false
   },

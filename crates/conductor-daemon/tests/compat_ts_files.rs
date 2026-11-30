@@ -56,6 +56,8 @@ fn sample_config() -> DaemonFileConfig {
         ]),
         // TS has no such key; on (the default) is never written, so the file stays TS-shaped.
         auto_update: true,
+        // Likewise: the default cleanup settings are never written.
+        cleanup: Default::default(),
     }
 }
 

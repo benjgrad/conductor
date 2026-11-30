@@ -7,6 +7,7 @@ import {
   ghTooOld,
   ghTooOldText,
   GIT_IDENTITY_MISSING_TEXT,
+  diskLowText,
   machineProblems,
   problemsLabel,
   routingNeeds,
@@ -47,8 +48,36 @@ describe('machines format (M2-T11)', () => {
       'gh-too-old',
       'git-identity',
     ]);
+    expect(machineProblems({ disk_low: false }).map((p) => p.key)).toEqual([]);
+    expect(
+      machineProblems({ git_identity_missing: true, disk_low: true }, old).map((p) => p.key),
+    ).toEqual(['gh-too-old', 'git-identity', 'disk-low']);
     expect(problemsLabel(1)).toBe('1 problem');
     expect(problemsLabel(2)).toBe('2 problems');
+  });
+
+  it('07: says how low the disk is and what the last cleanup did', () => {
+    expect(
+      diskLowText({
+        disk_free_mb: 40_960,
+        disk_total_mb: 953_869,
+        last_cleanup: {
+          at: '2026-11-30T07:15:00.000Z',
+          trigger: 'disk_low',
+          removed: 9,
+          kept: 7,
+          freed_mb: 11_264,
+        },
+      }),
+    ).toBe(
+      'Low disk: 40 GB free of 932 GB. The last cleanup (2026-11-30 07:15 UTC) removed 9 ' +
+        'worktrees and freed 11 GB; 7 kept (the daemon log says why). Free space on the machine, ' +
+        'or lower cleanup.worktree_retention_days in ~/.conductor/config.json.',
+    );
+    expect(diskLowText({})).toBe(
+      'Low disk. Free space on the machine, or lower cleanup.worktree_retention_days in ' +
+        '~/.conductor/config.json.',
+    );
   });
 
   it('adds --service to both install command forms', () => {

@@ -770,6 +770,18 @@ Absent (or invalid) `__working_copy`: no `working_copy` in the payload, the M1 c
 - **T16** (ingest, claim): replace a machine's rows on each `inventory`; dedupe `alert` on seq; claim filters on `remote` and the matching rule above; `missingCapabilities(…, ticket.repo)` for the badge; the `__machine_lost` pin; write `__working_copy` into the session context in the claim transaction.
 - **T20** (reaper, revoke wiring): emit `machine.lost` with `machine_name` (and `offline_ms` for `pinned_machine_offline`) after the 2-minute grace; the pin SQL; `PINNED_MACHINE_OFFLINE_AFTER_MS` / `CONDUCTOR_PIN_OFFLINE_MS`; add `machine.lost` to the wrapper's fencing-bump list in `engine/service.ts`; call `machine.lost revoked` after `revokeMachine`.
 
+## Worktree cleanup
+
+[07 §Worktree cleanup](07-multi-session-isolation.md#worktree-cleanup). Additive: an older orchestrator answers `worktree_status_request` with `protocol_error`, so the daemon's request times out and it keeps every worktree; an older daemon sends no `disk`.
+
+| Seam | File | Producer → consumers |
+|---|---|---|
+| `worktree_status_request {request_id, session_ids}` (`WorktreeStatusRequestPayloadSchema`, ≤ `WORKTREE_STATUS_MAX` 500; direct frame, not durable) | `shared/src/protocol/ws.ts` | daemon `cleanup.rs` → gateway `worktree-status.ts` |
+| `worktree_status {request_id, sessions: [{session_id, ticket_status, active}]}` (`WorktreeStatusPayloadSchema`; account-scoped, unknown ids left out) | `shared/src/protocol/ws.ts` | gateway → daemon |
+| `heartbeat.disk?: {total_mb, low, last_cleanup?: CleanupReport}` (`CleanupReportSchema`, `CleanupTriggerSchema`) | `shared/src/protocol/ws.ts` | daemon → gateway (`machine.disk_total_mb`, `disk_low`, `last_cleanup`) |
+| `MachineRow.disk_free_mb / disk_total_mb / disk_low / last_cleanup` (null = not reported) | `shared/src/api/machines.ts` | `api/machines.ts` → web `machineProblems` ("Low disk") |
+| `config.json` `cleanup: {enabled, worktree_retention_days, interval_hours, disk_low_percent, log_max_mb}` (`CleanupConfig`, written only when not the defaults) | `crates/conductor-daemon/src/config.rs` | the machine owner → the daemon's pass |
+
 ## Daemon auto-update
 
 [ADR-0021](../adr/0021-daemon-auto-update.md); tasks M2-T18 (launcher, wake), T18b (these contracts), T18c (daemon), T18d (orchestrator), T18e (web). Additive: daemons that don't know it ignore `update_available` (unknown frame types are logged and dropped) and keep the 4005 hint.

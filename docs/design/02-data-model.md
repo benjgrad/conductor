@@ -47,6 +47,9 @@ The exact DDL is `packages/orchestrator/migrations/1761100000000_initial-schema.
 | max_concurrent_builds | int | daemon build semaphore size |
 | last_seq | bigint null | highest daemon `seq` processed; the `(machine_id, seq)` dedupe and `registered.last_seq` ([10](10-contracts.md#daemon-seq-dedupe)) |
 | claude_code_version | text null | `register.claude_code_version` (`claude --version`), stored on every register so stream-json drift can be tied to a CLI version ([U-015](../tracking/UNKNOWNS.md), [U-032](../tracking/UNKNOWNS.md)). null = the daemon couldn't run the CLI. M1-T07 migration |
+| disk_total_mb | int null | the last `heartbeat.disk.total_mb` ([07 §Worktree cleanup](07-multi-session-isolation.md#worktree-cleanup), migration `1764300000000`): the size of the disk under the daemon root. null = not reported (an older daemon) |
+| disk_low | bool null | the last `heartbeat.disk.low`: free space is below the daemon's `cleanup.disk_low_percent`; the Machines page shows "Low disk". null = not reported |
+| last_cleanup | jsonb null | the last `heartbeat.disk.last_cleanup` (`CleanupReport`: `{at, trigger, removed, kept, freed_mb}`). null = no pass reported |
 | git_identity_missing | bool null | the last `inventory.git_identity_missing` (WF-T02, migration `1762800000000`): true = the daemon found no commit identity, so agents commit as `conductor <conductor@localhost>`; the Machines page warns. null = not reported (an older daemon, or no inventory yet) |
 | skip_permissions_default | bool | default false. [ADR-0039](../adr/0039-skip-permissions-per-ticket-and-machine.md) (migration `1764000000000`): the machine's default for "skip permissions" (working agents run with `--permission-mode bypassPermissions`); a ticket's `skip_permissions` wins. Interim until M2-T28c's `machine_settings.permission_mode` |
 | account_id | uuid fk account | M2-T03 (see Tenancy above) |

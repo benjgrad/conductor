@@ -578,6 +578,54 @@ impl Workspace {
         }
     }
 
+    /// 07 §Worktree cleanup: remove a session worktree of `clone`, under the same per-clone lock
+    /// as [`Self::ensure_worktree`], so a start can't create or reuse it halfway through. `still_ok`
+    /// runs under the lock first; false (a session started using it meanwhile) removes nothing and
+    /// returns Ok(false). `git worktree remove --force`, then `git worktree prune`. The branch is
+    /// kept: a reopen checks it out again.
+    pub async fn remove_worktree(
+        &self,
+        clone: &Path,
+        worktree: &Path,
+        still_ok: impl FnOnce() -> bool,
+    ) -> Result<bool, GitError> {
+        let lock = key_lock(&self.locks, &p2s(clone));
+        let _held = lock.lock().await;
+        if !still_ok() {
+            return Ok(false);
+        }
+        let wt = p2s(worktree);
+        self.git(clone, &["worktree", "remove", "--force", &wt])
+            .await?;
+        self.git(clone, &["worktree", "prune"]).await?;
+        Ok(true)
+    }
+
+    /// 07 §Worktree cleanup: `git fetch --all --prune` in a clone, hooks off, under the clone's
+    /// lock (a new branch's own fetch takes it too).
+    pub async fn fetch_all_prune(&self, clone: &Path) -> Result<(), GitError> {
+        let lock = key_lock(&self.locks, &p2s(clone));
+        let _held = lock.lock().await;
+        self.git(
+            clone,
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "fetch",
+                "--all",
+                "--prune",
+                "--quiet",
+            ],
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Run git in `cwd` with the workspace's environment (the cleanup pass's read-only queries).
+    pub async fn git_in(&self, cwd: &Path, args: &[&str]) -> Result<String, GitError> {
+        self.git(cwd, args).await
+    }
+
     /// Fetch the default branch into the clone and return the ref a new session branch starts
     /// from. Hooks are off for the fetch (the repo is untrusted).
     async fn fresh_base(

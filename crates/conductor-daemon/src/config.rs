@@ -246,6 +246,62 @@ pub struct DaemonFileConfig {
     pub repos: BTreeMap<String, RepoFileConfig>,
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub auto_update: bool,
+    /// 07 §Worktree cleanup: the cleanup pass's settings. Written only when changed from the
+    /// defaults, so a file without it stays unchanged.
+    #[serde(default, skip_serializing_if = "CleanupConfig::is_default")]
+    pub cleanup: CleanupConfig,
+}
+
+/// `config.json` `cleanup` (07 §Worktree cleanup): when and how the daemon removes old session
+/// worktrees, artifacts and logs. Every field is optional in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CleanupConfig {
+    /// false = no cleanup pass at all (the heartbeat still reports the disk).
+    pub enabled: bool,
+    /// A released worktree (or artifacts dir) is removed only after this many idle days (>= 1).
+    pub worktree_retention_days: u64,
+    /// Hours between scheduled passes (>= 1).
+    pub interval_hours: u64,
+    /// Below this much free disk (percent of the disk, 0–50; 0 = off) a pass runs early and the
+    /// machine shows "Low disk".
+    pub disk_low_percent: u64,
+    /// `<root>/logs/*.log` files over this many MiB are rotated (>= 1).
+    pub log_max_mb: u64,
+}
+
+impl Default for CleanupConfig {
+    fn default() -> Self {
+        CleanupConfig {
+            enabled: true,
+            worktree_retention_days: 7,
+            interval_hours: 24,
+            disk_low_percent: 10,
+            log_max_mb: 10,
+        }
+    }
+}
+
+impl CleanupConfig {
+    pub fn is_default(&self) -> bool {
+        *self == CleanupConfig::default()
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.worktree_retention_days < 1 {
+            return Err("cleanup.worktree_retention_days: must be at least 1".into());
+        }
+        if self.interval_hours < 1 {
+            return Err("cleanup.interval_hours: must be at least 1".into());
+        }
+        if self.disk_low_percent > 50 {
+            return Err("cleanup.disk_low_percent: must be between 0 and 50".into());
+        }
+        if self.log_max_mb < 1 {
+            return Err("cleanup.log_max_mb: must be at least 1".into());
+        }
+        Ok(())
+    }
 }
 
 fn yes() -> bool {
@@ -262,6 +318,7 @@ impl Default for DaemonFileConfig {
             roots: Vec::new(),
             repos: BTreeMap::new(),
             auto_update: true,
+            cleanup: CleanupConfig::default(),
         }
     }
 }
@@ -271,7 +328,7 @@ impl DaemonFileConfig {
         if self.roots.iter().any(String::is_empty) {
             return Err("roots: a root is an empty string".into());
         }
-        Ok(())
+        self.cleanup.check()
     }
 }
 
@@ -1012,6 +1069,59 @@ mod tests {
             read_file_config(&root).unwrap(),
             DaemonFileConfig::default()
         );
+    }
+
+    #[test]
+    fn cleanup_defaults_are_not_written_and_overrides_round_trip() {
+        let t = tempfile::tempdir().unwrap();
+        platform::mkdir_private(t.path()).unwrap();
+        let root = t.path().join("root");
+        // A file without `cleanup` reads as the defaults and is written back unchanged.
+        let path = write_file_config(&root, &DaemonFileConfig::default()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\n  \"roots\": [],\n  \"repos\": {}\n}\n"
+        );
+        let d = read_file_config(&root).unwrap().cleanup;
+        assert_eq!(d, CleanupConfig::default());
+        assert_eq!(
+            (
+                d.enabled,
+                d.worktree_retention_days,
+                d.interval_hours,
+                d.disk_low_percent,
+                d.log_max_mb
+            ),
+            (true, 7, 24, 10, 10)
+        );
+        // A partial override keeps the other defaults, and survives a write.
+        std::fs::write(&path, r#"{"cleanup":{"worktree_retention_days":3}}"#).unwrap();
+        let cfg = read_file_config(&root).unwrap();
+        assert_eq!(cfg.cleanup.worktree_retention_days, 3);
+        assert_eq!(cfg.cleanup.interval_hours, 24);
+        write_file_config(&root, &cfg).unwrap();
+        assert_eq!(read_file_config(&root).unwrap(), cfg);
+        // Bad values err, naming the field.
+        for (bad, field) in [
+            (
+                r#"{"cleanup":{"worktree_retention_days":0}}"#,
+                "cleanup.worktree_retention_days",
+            ),
+            (
+                r#"{"cleanup":{"interval_hours":0}}"#,
+                "cleanup.interval_hours",
+            ),
+            (
+                r#"{"cleanup":{"disk_low_percent":90}}"#,
+                "cleanup.disk_low_percent",
+            ),
+            (r#"{"cleanup":{"log_max_mb":0}}"#, "cleanup.log_max_mb"),
+            (r#"{"cleanup":{"retention":3}}"#, "retention"),
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            let msg = read_file_config(&root).unwrap_err().to_string();
+            assert!(msg.contains(field), "{bad}: {msg}");
+        }
     }
 
     #[test]

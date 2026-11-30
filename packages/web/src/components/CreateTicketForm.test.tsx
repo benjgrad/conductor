@@ -60,7 +60,9 @@ describe('CreateTicketForm (ADR-0010, ADR-0011)', () => {
     expect(sent[0]).not.toHaveProperty('backlog');
 
     state.created = false;
-    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Later' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'Later' },
+    });
     fireEvent.click(screen.getByRole('radio', { name: 'Work' }));
     fireEvent.click(box);
     fireEvent.click(submit);

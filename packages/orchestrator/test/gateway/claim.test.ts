@@ -392,7 +392,9 @@ describe('claimWork and the Backlog (06 §Backlog)', () => {
     const t = await ticket(scope, 'github.com/org/q');
     // Most urgent and hand-ranked first: still not taken while in the backlog.
     await db.pool.query('UPDATE ticket SET priority = 0 WHERE id = $1', [t]);
-    expect((await moveTicket(db.pool, scope.account_id, t, 'backlog', 'ui')).status).toBe('applied');
+    expect((await moveTicket(db.pool, scope.account_id, t, 'backlog', 'ui')).status).toBe(
+      'applied',
+    );
     const res = await claim(m);
     expect(res).toEqual({ status: 'no_work', reason: 'no_ready_ticket' });
     expect((await moveTicket(db.pool, scope.account_id, t, 'queue', 'ui')).status).toBe('applied');

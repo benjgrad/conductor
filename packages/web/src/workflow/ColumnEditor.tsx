@@ -15,7 +15,9 @@ import {
   PROMPT_TEMPLATES,
   setAgentWork,
   setFollowUps,
+  memoryOf,
   pagesOf,
+  setMemory,
   setPages,
   setTicketEditable,
   setTitle,
@@ -233,6 +235,9 @@ export function ColumnEditor({
           }
         />
       )}
+      {s.type === 'agent' && (
+        <MemoryFields definition={definition} state={state} onChange={onChange} />
+      )}
       {s.type === 'event' && (
         <p className="wf-note">
           Waits for {s.wait_for.map((w) => `“${w}”`).join(' or ')} (event state).
@@ -441,6 +446,36 @@ function PagesFields({
         </div>
       )}
       {errors}
+    </>
+  );
+}
+
+/** ADR-0047: "Memory": the agent may save user-level memories for this user's later agents. */
+function MemoryFields({
+  definition,
+  state,
+  onChange,
+}: {
+  definition: WorkflowDefinition;
+  state: string;
+  onChange: (next: WorkflowDefinition) => void;
+}) {
+  const on = memoryOf(definition, state);
+  return (
+    <>
+      <label className="wf-field wf-toggle">
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={(e) => onChange(setMemory(definition, state, e.target.checked))}
+        />
+        Memory
+      </label>
+      <p className="muted wf-note">
+        {on
+          ? 'The agent can save a memory (save_memory) for your later agents, on any ticket and machine. It is yours only, never shared with other users.'
+          : 'Off. Agents still read the memories saved earlier; when on, this column’s agent can also save one.'}
+      </p>
     </>
   );
 }

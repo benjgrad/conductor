@@ -496,6 +496,28 @@ export function setPages(
   });
 }
 
+/** ADR-0047: may this agent column's agent save user-level memories (the `memory` tool)? */
+export function memoryOf(def: WorkflowDefinition, name: string): boolean {
+  const s = def.states[name];
+  return s?.type === 'agent' && (s.tools ?? []).includes('memory');
+}
+
+/**
+ * ADR-0047: turn an agent column's memory saving on or off: adds or removes the `memory` tool
+ * (`save_memory`); an emptied `tools` is removed. Every agent reads the saved memories either way.
+ */
+export function setMemory(def: WorkflowDefinition, name: string, on: boolean): WorkflowDefinition {
+  return updateState(def, name, (s) => {
+    if (s.type !== 'agent') return s;
+    const next = { ...s };
+    const tools = (s.tools ?? []).filter((t) => t !== 'memory');
+    delete next.tools;
+    if (on) next.tools = [...tools, 'memory'];
+    else if (tools.length > 0) next.tools = tools;
+    return next;
+  });
+}
+
 /** May people edit the ticket in this lane (a state, or QUEUED_LANE)? The shared rule. */
 export function ticketEditableOf(def: WorkflowDefinition, lane: string): boolean {
   return ticketEditable(def, lane === QUEUED_LANE ? null : lane);

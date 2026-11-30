@@ -19,6 +19,7 @@ import {
   columnStates,
   columnTitle,
   followUpsOf,
+  memoryOf,
   pagesOf,
   QUEUED_LANE,
   QUEUED_TITLE,
@@ -431,6 +432,10 @@ function columnLines(
   if (bp?.max !== ap?.max) {
     lines.push(`Pages: ${bp ? `up to ${bp.max}` : 'off'} → ${ap ? `up to ${ap.max}` : 'off'}`);
   }
+  // ADR-0047: the Memory setting (the `memory` tool).
+  const bm = memoryOf(bd, name);
+  const am = memoryOf(ad, name);
+  if (bm !== am) lines.push(`Agents save memories: ${onOff(bm)} → ${onOff(am)}`);
   lines.push(...otherLines(b, a, KNOWN_STATE_KEYS));
   return lines;
 }

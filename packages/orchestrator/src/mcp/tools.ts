@@ -923,10 +923,8 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
           'Where the branch starts: a name in the workflow bases, or {ref, pr_into?}. Not available yet',
         ),
         workflow_id: z.string().min(1).max(100).optional(),
-        backlog: z
-          .boolean()
-          .optional()
-          .describe('true: into the Backlog, where no agent picks it up until move_ticket'),
+        // 06 §Backlog: true creates it in the Backlog (move_ticket's description says what that is).
+        backlog: z.boolean().optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
@@ -1247,20 +1245,13 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
   register(
     'move_ticket',
     {
-      title: 'Move a ticket to the backlog or queue',
-      description:
-        'Move a queued ticket no agent has started to the Backlog (no agent picks it up), or ' +
-        'a backlog ticket back to the queue.',
+      title: 'Backlog or queue a ticket',
+      description: 'Unstarted ticket to the Backlog (agents skip it) or back to the queue.',
       inputSchema: {
         ticket: z.string().max(64),
         to: z.enum(['backlog', 'queue']),
       },
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     async ({ ticket, to }) => {
       const t = await resolveTicket(db, accountId, ticket);

@@ -1,5 +1,6 @@
 // UXR-86: POST /api/tickets/:id/cancel and /reopen. A queued ticket (no session) is cancelled and
-// reopened as a ticket row; one with a session goes through the engine / reopenSession.
+// reopened as a ticket row; one with a session goes through the engine / reopenSession. 06
+// §Backlog: /backlog and /enqueue, and creating a ticket in the Backlog.
 import type { AddressInfo } from 'node:net';
 import {
   API_PATHS,
@@ -179,5 +180,95 @@ describe('POST /api/tickets/:id/reopen', () => {
     expect(d.status).toBe('ready');
     const sessions = await db.pool.query('SELECT 1 FROM session WHERE ticket_id = $1', [t.id]);
     expect(sessions.rowCount).toBe(2);
+  });
+});
+
+// 06 §Backlog: POST /api/tickets/:id/backlog and /enqueue move a session-less ticket between
+// Queued (`ready`) and the Backlog (`backlog`).
+describe('POST /api/tickets/:id/backlog and /enqueue', () => {
+  it('round trip: Backlog column, event rows, card events, the hand-set place cleared', async () => {
+    const t = await createTicket();
+    await db.pool.query('UPDATE ticket SET queue_position = 1 WHERE id = $1', [t.id]);
+    const published = boardBus.published.length;
+    const res = await send('POST', API_PATHS.ticketBacklog(t.id), {});
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect(await getTicket(t.id)).toMatchObject({ status: 'backlog', column: 'backlog' });
+    const card = await boardCard(t.id);
+    expect(card).toMatchObject({ column: 'backlog', queue_position: null });
+    const board = BoardResponseSchema.parse((await send('GET', API_PATHS.board)).body);
+    expect(board.columns.slice(0, 2).map((c) => c.id)).toEqual(['backlog', 'queued']);
+    const events = boardBus.published.slice(published);
+    expect(events.map((e) => e.type)).toEqual(['card.upserted']);
+    expect(events[0]).toMatchObject({ ticket_id: t.id, card: { column: 'backlog' } });
+
+    // Already in the backlog: 409.
+    expect((await send('POST', API_PATHS.ticketBacklog(t.id), {})).status).toBe(409);
+
+    const back = await send('POST', API_PATHS.ticketEnqueue(t.id), {});
+    expect(back.status, JSON.stringify(back.body)).toBe(202);
+    expect(await getTicket(t.id)).toMatchObject({ status: 'ready', column: 'queued' });
+    expect((await send('POST', API_PATHS.ticketEnqueue(t.id), {})).status).toBe(409);
+
+    const ev = await db.pool.query<{ type: string; session_id: string | null }>(
+      "SELECT type, session_id FROM event WHERE type IN ('operator.backlog', 'operator.enqueue') " +
+        "AND payload->>'ticket_id' = $1 ORDER BY id",
+      [t.id],
+    );
+    expect(ev.rows).toEqual([
+      { type: 'operator.backlog', session_id: null },
+      { type: 'operator.enqueue', session_id: null },
+    ]);
+  });
+
+  it('409 for a ticket with a session, or a cancelled one; 404 for another account’s', async () => {
+    const t = await createTicket();
+    await db.pool.query(
+      'INSERT INTO session (ticket_id, workflow_id, workflow_version, workflow_state, status) ' +
+        "VALUES ($1, 'cancel_wf', 1, NULL, 'queued')",
+      [t.id],
+    );
+    const res = await send('POST', API_PATHS.ticketBacklog(t.id), {});
+    expect(res.status).toBe(409);
+    expect((res.body.error as { message: string }).message).toMatch(/has a session/);
+    expect((await getTicket(t.id)).status).toBe('ready');
+
+    const c = await createTicket();
+    expect((await send('POST', API_PATHS.ticketCancel(c.id), {})).status).toBe(202);
+    expect((await send('POST', API_PATHS.ticketBacklog(c.id), {})).status).toBe(409);
+    expect((await send('POST', API_PATHS.ticketEnqueue(c.id), {})).status).toBe(409);
+
+    const other = await createUser(db.pool, { password: 'correct horse battery staple' });
+    const r = await db.pool.query<{ id: string }>(
+      "INSERT INTO ticket (repo, title, workflow_id, account_id) VALUES ('a/b', 'x', 'cancel_wf', $1) " +
+        'RETURNING id',
+      [other.accountId],
+    );
+    expect((await send('POST', API_PATHS.ticketBacklog(r.rows[0]!.id), {})).status).toBe(404);
+    expect((await send('POST', API_PATHS.ticketEnqueue('nope'), {})).status).toBe(404);
+  });
+
+  it('a backlog ticket can be cancelled, and reopening puts it in the queue', async () => {
+    const t = await createTicket();
+    expect((await send('POST', API_PATHS.ticketBacklog(t.id), {})).status).toBe(202);
+    expect((await send('POST', API_PATHS.ticketCancel(t.id), {})).status).toBe(202);
+    expect((await getTicket(t.id)).status).toBe('cancelled');
+    expect((await send('POST', API_PATHS.ticketReopen(t.id), {})).status).toBe(202);
+    expect((await getTicket(t.id)).status).toBe('ready');
+  });
+
+  it('POST /api/tickets with backlog: true creates it in the Backlog; the default is Queued', async () => {
+    const res = await send('POST', API_PATHS.tickets, {
+      title: 'Later',
+      body: '',
+      repo: 'acme/app',
+      workflow_id: 'cancel_wf',
+      kind: 'work',
+      backlog: true,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const t = TicketDtoSchema.parse(res.body);
+    expect(t.status).toBe('backlog');
+    expect((await boardCard(t.id))?.column).toBe('backlog');
+    expect((await getTicket((await createTicket()).id)).status).toBe('ready');
   });
 });

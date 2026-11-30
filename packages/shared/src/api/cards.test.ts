@@ -173,6 +173,32 @@ describe('placeCard: the column-for-card rules (ADR-0010 §Board)', () => {
     expect(place({ status: 'assigned' as never, workflow_state: null }).column).toBe('queued');
   });
 
+  it('06 §Backlog: a backlog ticket is in Backlog, the first column', () => {
+    expect(VIEW.columns.slice(0, 2).map((c) => [c.id, c.kind])).toEqual([
+      ['backlog', 'backlog'],
+      ['queued', 'queued'],
+    ]);
+    expect(place(null, VIEW, 'backlog')).toMatchObject({ column: 'backlog', badges: [] });
+  });
+
+  it('06 §Backlog: a state named `backlog` is not a column of its own', () => {
+    const d = CONDUCTOR_V1_DEF;
+    const def = {
+      ...d,
+      states: { ...d.states, backlog: d.states[d.columns![1]!]! },
+      columns: [...d.columns!, 'backlog'],
+    };
+    const cols = boardColumns(def);
+    expect(cols.filter((c) => c.id === 'backlog')).toEqual([
+      { id: 'backlog', title: 'Backlog', kind: 'backlog' },
+    ]);
+    // A session in that state goes to the agent fallback, not the Backlog.
+    expect(
+      place({ status: 'running' as never, workflow_state: 'backlog' }, { columns: cols, def })
+        .column,
+    ).not.toBe('backlog');
+  });
+
   it('a state that is a column is its own column, whatever the status', () => {
     for (const st of ['planning', 'implementing', 'needs_input', 'waiting_external', 'done']) {
       expect(place({ status: 'running' as never, workflow_state: st }).column).toBe(st);

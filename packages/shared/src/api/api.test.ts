@@ -93,9 +93,10 @@ describe('board event ⇄ event row (one row per SSE event)', () => {
 });
 
 describe('board columns (ADR-0010)', () => {
-  it('Queued first, then conductor v1 columns in order; null falls back to v1', () => {
+  it('Backlog, Queued, then conductor v1 columns in order; null falls back to v1', () => {
     const cols = boardColumns(null);
     expect(cols.map((c) => [c.id, c.title, c.kind])).toEqual([
+      ['backlog', 'Backlog', 'backlog'],
       ['queued', 'Queued', 'queued'],
       ['planning', 'Planning', 'agent'],
       ['implementing', 'Implementing', 'agent'],
@@ -132,6 +133,7 @@ describe('REST DTO defaults', () => {
       repo_allow_machines: null,
       external_ref: null,
       size: null,
+      backlog: false,
     });
   });
 

@@ -141,7 +141,7 @@ The migration's down drops these four tables and the new `machine` / `machine_re
 | parent_ticket_id | fk ticket null | child tickets from a plan state |
 | required_tags | text[] | hard constraints for the claim |
 | repo_allow_machines | text[] null | hard allow-list of machine ids for the claim ([04](04-scheduler.md)); `null` = any machine. Kept, nullable ([U-009](../tracking/UNKNOWNS.md), M1-T12) |
-| status | enum | `ready` · `claimed` · `in_progress` · `done` · `failed` · `cancelled` |
+| status | enum | `backlog` · `ready` · `claimed` · `in_progress` · `done` · `failed` · `cancelled`. `backlog` (migration `1764400000000_ticket-status-backlog`, [06 §Backlog](06-human-input.md#backlog)): never claimed until a person moves it to `ready`; only a ticket without a session is ever `backlog` |
 | priority | int | default 3. 0–4 (`CHECK`), the lower is the more urgent and claimed first; P0 is reserved for work that interrupts other running work ([ADR-0036](../adr/0036-ticket-priority-p-scale.md)). Migration `1763200000000_priority-p-scale` rewrote the old higher-is-urgent values |
 | queue_position | int null | [06 §Queue order](06-human-input.md#queue-order): the hand-set place in the queue (1 = next); null = not reordered (after the ranked ones, by priority (lowest P first) then age). The claim clears it |
 | kind | enum `ticket_kind` null | `work` · `personal` ([ADR-0011](../adr/0011-transition-rules.md)): filters transitions (`kinds`). NULL for tickets created before M1b, matching both kinds ([U-062](../tracking/UNKNOWNS.md)); new tickets must set it (create form until triage, M4). Added by migration `1761500000000_ticket-kind` (M1b-T04; existing rows keep NULL, the down migration drops the column and the type). `POST /api/tickets` returns it in `TicketDto.kind` and every card carries it (`BoardCard.kind`) |
@@ -435,7 +435,7 @@ The migration's down drops the table.
 | machine_ids | text[] null | copied to each ticket's `repo_allow_machines` (the claim's hard allow-list); null = any machine. Given as ids or names, stored as ids |
 | next_run_at | timestamptz null | when the sweep fires it next; null while disabled (or a cron that never runs again). Partial index `ticket_schedule_due_idx (next_run_at) WHERE enabled` |
 | last_run_at | timestamptz null | when the last ticket was created |
-| last_ticket_id | uuid fk ticket null | the last run's ticket (`ON DELETE SET NULL`); a due run is skipped while it is `ready` / `claimed` / `in_progress` |
+| last_ticket_id | uuid fk ticket null | the last run's ticket (`ON DELETE SET NULL`); a due run is skipped while it is `backlog` / `ready` / `claimed` / `in_progress` |
 | last_skipped_at | timestamptz null | the last due run that made no ticket |
 | last_skip_reason | text null | `CHECK IN ('previous_run_open', 'invalid_schedule')` |
 | created_by | text null | the user's email (`mcp:` prefixed over MCP) |

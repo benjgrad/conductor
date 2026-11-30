@@ -42,7 +42,12 @@ import {
 import { QaResultSchema, QaVerdictSchema } from '../engine/qa.types.js';
 import { GitShaSchema, PR_FILES_MAX, PrFilePathSchema, PrUrlSchema } from '../protocol/actions.js';
 import { QuestionOptionsSchema } from '../protocol/question-options.js';
-import { QUEUED_COLUMN_ID, stateTitle, type BoardColumnInfo } from '../workflow/conductor.js';
+import {
+  BACKLOG_COLUMN_ID,
+  QUEUED_COLUMN_ID,
+  stateTitle,
+  type BoardColumnInfo,
+} from '../workflow/conductor.js';
 import { REPO_CHECKS_MAX } from '../workflow/repo-checks.js';
 import {
   ApprovalIdSchema,
@@ -134,6 +139,10 @@ export const API_PATHS = {
   ticketCancel: (id: string) => `/api/tickets/${id}/cancel`,
   /** POST ReopenTicketRequest → 202 OkResponse (a cancelled queued ticket, or a finished one). */
   ticketReopen: (id: string) => `/api/tickets/${id}/reopen`,
+  /** 06 §Backlog: a session-less queued ticket → the Backlog (no machine claims it). */
+  ticketBacklog: (id: string) => `/api/tickets/${id}/backlog`,
+  /** 06 §Backlog: a backlog ticket → the queue (`ready`). */
+  ticketEnqueue: (id: string) => `/api/tickets/${id}/enqueue`,
   /**
    * ADR-0039: PUT SetSkipPermissionsRequest → TicketDetail, in any column (not `editable`-gated).
    * Turning it on also allows the session's pending permission prompts.
@@ -346,6 +355,7 @@ export function conductorPort(env: Record<string, string | undefined> = {}): num
 
 /** What a column shows: the implicit queue, or the type of the state it is (ADR-0010). */
 export const BoardColumnKindSchema = z.enum([
+  'backlog',
   'queued',
   'agent',
   'command',
@@ -382,7 +392,9 @@ export function columnForState(
   def: CardView['def'],
   state: string,
 ): BoardColumn {
-  if (columns.some((c) => c.id === state && c.kind !== 'queued')) return state;
+  if (columns.some((c) => c.id === state && c.kind !== 'queued' && c.kind !== 'backlog')) {
+    return state;
+  }
   const type = def?.states[state]?.type;
   const first = (kind: BoardColumnInfo['kind']) => columns.find((c) => c.kind === kind)?.id;
   if (type === 'terminal') return first('terminal') ?? terminalColumn(columns);
@@ -429,6 +441,7 @@ export function awaitingApprovalOnly(step: GateStep): boolean {
  * A card's column, badges and `checking` (ADR-0010 §Board, the one rule; 10-contracts):
  * - ticket `cancelled`, or session `failed` / `lost` → the terminal column (Done), badged
  *   `cancelled` / `failed` / `lost`;
+ * - ticket `backlog` (06 §Backlog) → Backlog;
  * - no session yet, or no state yet (status `queued` / `assigned` before the first state) → Queued;
  * - in a gate step (entry requirements, or an ADR-0009 review) → its source column, badged
  *   `checking`, with `checking` = `checkingOfStep` (UX-5: label and items, not just the phase);
@@ -450,6 +463,8 @@ export function placeCard(
   if (ticketStatus === 'cancelled') {
     return { column: terminalColumn(columns), badges: [...badges, 'cancelled'], checking: null };
   }
+  // 06 §Backlog: only a session-less ticket can be in the backlog; it waits there for a person.
+  if (ticketStatus === 'backlog') return { column: BACKLOG_COLUMN_ID, badges, checking: null };
   if (session === null) return { column: QUEUED_COLUMN_ID, badges, checking: null };
   if (session.status === 'failed' || session.status === 'lost') {
     return { column: terminalColumn(columns), badges: [...badges, session.status], checking: null };
@@ -851,8 +866,8 @@ export type BoardColumnDto = z.infer<typeof BoardColumnDtoSchema>;
 
 /**
  * GET /api/board. `columns` is ordered left to right (ADR-0010), built from the latest `conductor`
- * version: Queued (`id: 'queued'`) first. Each column is pre-sorted per 06 by its kind (queued:
- * priority then age; human: oldest open input_request first; event, agent, command, connector:
+ * version: Backlog (`id: 'backlog'`, 06 §Backlog) first, then Queued (`id: 'queued'`). Each column
+ * is pre-sorted per 06 by its kind (backlog: priority then age; queued: priority then age; human: oldest open input_request first; event, agent, command, connector:
  * oldest ticket first, a stable order; terminal: most recent activity first; 06 §Queue order:
  * queued is hand order first, then priority then age).
  * `last_event_id` is where the SSE board stream should resume.
@@ -1552,7 +1567,7 @@ export const TICKET_SEARCH_STATUSES: Record<
   Exclude<TicketSearchStatus, 'all'>,
   readonly TicketStatus[]
 > = {
-  open: ['ready', 'claimed', 'in_progress', 'failed'],
+  open: ['backlog', 'ready', 'claimed', 'in_progress', 'failed'],
   done: ['done'],
   cancelled: ['cancelled'],
 };
@@ -1935,6 +1950,11 @@ export const CreateTicketRequestSchema = z.object({
    * the same transaction (400 when one is unknown or already linked).
    */
   attachment_ids: z.array(UuidSchema).max(ATTACHMENTS_PER_TICKET_MAX).optional(),
+  /**
+   * 06 §Backlog: create the ticket in the Backlog (status `backlog`): no machine picks it up until
+   * a person moves it to the queue. Default false: Queued (`ready`).
+   */
+  backlog: z.boolean().default(false),
 });
 export type CreateTicketRequest = z.input<typeof CreateTicketRequestSchema>;
 

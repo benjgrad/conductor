@@ -47,6 +47,7 @@ const metaCard = (over: Partial<MetaCard> = {}): MetaCard => ({
 
 describe('cardMeta (UX card cleanup)', () => {
   const KINDS: BoardColumnKind[] = [
+    'backlog',
     'queued',
     'agent',
     'command',
@@ -58,6 +59,7 @@ describe('cardMeta (UX card cleanup)', () => {
   const STATUSES = [...(Object.keys(STATUS_LABELS) as SessionStatus[]), null];
   // FR-2: the statuses a column of each kind already says.
   const IMPLIED: Record<BoardColumnKind, SessionStatus[]> = {
+    backlog: [],
     queued: ['queued'],
     agent: ['running'],
     command: ['running'],

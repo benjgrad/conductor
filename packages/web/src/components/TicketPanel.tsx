@@ -156,6 +156,8 @@ function TicketView({
   onReload: () => void;
 }) {
   const queued = ticket.column === 'queued';
+  // 06 §Backlog: a backlog ticket hasn't started either: its priority can still change.
+  const unstarted = queued || ticket.column === 'backlog';
   const finished = ticket.status === 'done' || ticket.status === 'cancelled';
   // ADR-0039: the base once the feature is on, or whenever the ticket names or resolved one.
   const workflowBases = useWorkflowBases(api, ticket.workflow_id);
@@ -193,7 +195,7 @@ function TicketView({
           )}
           <dt>Priority</dt>
           <dd>
-            {queued && ticket.editable && !finished ? (
+            {unstarted && ticket.editable && !finished ? (
               <PriorityStepper
                 api={api}
                 ticket={ticket}
@@ -361,11 +363,39 @@ function TicketLifecycle({
     );
   }
   if (!confirming) {
+    // 06 §Backlog: only a ticket no machine has started moves between Queued and the Backlog.
+    const sessionless = ticket.session_id === null;
     return (
       <div className="ticket-lifecycle">
+        {ticket.status === 'backlog' && (
+          <p className="muted">
+            In the backlog: no agent picks it up until you move it to the queue.
+          </p>
+        )}
+        {sessionless && ticket.status === 'ready' && (
+          <button
+            type="button"
+            disabled={busy}
+            title="No agent picks it up until you move it back to the queue"
+            onClick={() => run(() => api.moveToBacklog(ticket.id))}
+          >
+            Move to backlog
+          </button>
+        )}
+        {sessionless && ticket.status === 'backlog' && (
+          <button
+            type="button"
+            disabled={busy}
+            title="A machine picks it up in queue order"
+            onClick={() => run(() => api.moveToQueue(ticket.id))}
+          >
+            Move to queue
+          </button>
+        )}
         <button type="button" onClick={() => setConfirming(true)}>
           Cancel ticket…
         </button>
+        {errorLine}
       </div>
     );
   }

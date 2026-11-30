@@ -366,6 +366,12 @@ export function createHttpApi(opts: HttpApiOptions = {}): ApiClient {
     reopenTicket: (ticketId: string, req: ReopenTicketRequest = {}) =>
       request(OkResponseSchema, 'POST', API_PATHS.ticketReopen(encodeURIComponent(ticketId)), req),
 
+    moveToBacklog: (ticketId: string) =>
+      request(OkResponseSchema, 'POST', API_PATHS.ticketBacklog(encodeURIComponent(ticketId)), {}),
+
+    moveToQueue: (ticketId: string) =>
+      request(OkResponseSchema, 'POST', API_PATHS.ticketEnqueue(encodeURIComponent(ticketId)), {}),
+
     uploadAttachment: async (file: File) => {
       const res = await doFetch(base + API_PATHS.attachments, {
         method: 'POST',

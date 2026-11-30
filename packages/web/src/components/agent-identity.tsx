@@ -41,6 +41,7 @@ export function cardAgent(
 ): CardAgent {
   const stored = card.agent_name || detailName;
   if (stored) return { name: stored, seed: stored };
-  if (card.column === 'queued') return { name: UNASSIGNED, seed: null };
+  if (card.column === 'queued' || card.column === 'backlog')
+    return { name: UNASSIGNED, seed: null };
   return { name: agentName(card.ticket_id), seed: card.ticket_id };
 }

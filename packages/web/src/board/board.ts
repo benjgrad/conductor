@@ -163,6 +163,8 @@ const byOldestQuestion = (a: BoardCard, b: BoardCard) => {
  * card stays put while status, badge and check events bump its `updated_at`.
  */
 const SORT_BY_KIND: Record<BoardColumnInfo['kind'], (a: BoardCard, b: BoardCard) => number> = {
+  // 06 §Backlog: priority, then age (a move to the backlog clears any hand-set place).
+  backlog: compareQueued,
   // 06 §Queue order: hand order, then priority, then age (the claim's order).
   queued: compareQueued,
   agent: byAge,

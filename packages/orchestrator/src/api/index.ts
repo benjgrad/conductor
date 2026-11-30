@@ -75,7 +75,7 @@ import { reorderQueue, resetQueueOrder } from './queue-order.js';
 import { createTicket, loadTicketDetail, updateTicket } from './tickets.js';
 import { searchTickets, toSearchResult } from './ticket-search.js';
 import { registerTeamRoutes } from './team.js';
-import { cancelTicket, reopenTicket } from './ticket-lifecycle.js';
+import { cancelTicket, moveTicket, reopenTicket } from './ticket-lifecycle.js';
 import { AttachmentLinkError, chatEchoText, registerAttachmentRoutes } from './attachments.js';
 import { registerPageRoutes } from './pages.js';
 import { registerRunGateRoutes } from './run-gate.js';
@@ -732,6 +732,27 @@ export const createApi = (({
         return reply.code(202).send(OK);
     }
   });
+
+  // 06 §Backlog: move a session-less ticket between Queued and the Backlog (ticket-lifecycle.ts).
+  for (const [path, to] of [
+    [API_PATHS.ticketBacklog(':id'), 'backlog'],
+    [API_PATHS.ticketEnqueue(':id'), 'queue'],
+  ] as const) {
+    app.post<IdParams>(path, async (req, reply) => {
+      const id = ticketId(req.params.id, reply);
+      if (id === undefined) return reply;
+      const res = await moveTicket(db, req.auth!.scope.account_id, id, to, UI_ACTOR);
+      switch (res.status) {
+        case 'not_found':
+          return sendError(reply, 404, 'not_found', `ticket ${id} not found`);
+        case 'conflict':
+          return sendError(reply, 409, 'conflict', res.reason);
+        case 'applied':
+          for (const ev of res.events) boardBus.publish(ev);
+          return reply.code(202).send(OK);
+      }
+    });
+  }
 
   // 06 §Proposed tickets: approve (creates the ticket) or dismiss an agent's proposed follow-up.
   // The parent ticket doesn't move. Both are idempotent on `proposal_id`.

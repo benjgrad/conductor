@@ -16,6 +16,8 @@ const GUARDED = [
   'getSession',
   'answer',
   'createTicket',
+  'moveToBacklog',
+  'moveToQueue',
   'listRepos',
   'listRepoChecks',
   'getRepoChecks',

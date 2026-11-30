@@ -172,6 +172,13 @@ export interface ApiClient {
    */
   reopenTicket(ticketId: string, req?: ReopenTicketRequest): Promise<OkResponse>;
   /**
+   * POST /api/tickets/:id/backlog (06 §Backlog): a queued ticket no machine has started → the
+   * Backlog, where no machine picks it up. 409 conflict otherwise.
+   */
+  moveToBacklog(ticketId: string): Promise<OkResponse>;
+  /** POST /api/tickets/:id/enqueue (06 §Backlog): a backlog ticket → Queued. 409 otherwise. */
+  moveToQueue(ticketId: string): Promise<OkResponse>;
+  /**
    * POST /api/tickets/:id/proposals/approve (06 §Proposed tickets): creates the proposed ticket,
    * once (approving again returns the same one). 409 conflict when it was dismissed.
    */

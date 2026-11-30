@@ -1,5 +1,6 @@
 import {
   baseLabel,
+  BACKLOG_COLUMN_ID,
   QUEUED_COLUMN_ID,
   TICKET_KINDS,
   type TicketDetail,
@@ -47,8 +48,9 @@ export function TicketEditor({
   const bodyEditor = useRef<RichEditorHandle | null>(null);
   const [priority, setPriority] = useState(ticket.priority);
   const [kind, setKind] = useState<TicketKind | null>(ticket.kind ?? null);
-  // ADR-0039: the base is editable only while the ticket is Queued; fixed once it starts.
-  const queued = ticket.column === QUEUED_COLUMN_ID;
+  // ADR-0039: the base is editable only while the ticket is Queued (or in the Backlog, 06
+  // §Backlog); fixed once it starts.
+  const queued = ticket.column === QUEUED_COLUMN_ID || ticket.column === BACKLOG_COLUMN_ID;
   const baseEditable = queued && basesAvailable(features);
   const [base, setBase] = useState<BaseChoice>({ value: ticket.base ?? null, valid: true });
   const workflowBases = useWorkflowBases(api, ticket.workflow_id);

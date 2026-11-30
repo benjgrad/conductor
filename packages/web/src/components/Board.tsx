@@ -168,6 +168,7 @@ export function Board({
   const active =
     columns.find((c) => c.id === picked) ??
     defaultColumn(columns, permissionCards.length) ??
+    columns.find((c) => c.kind === 'queued') ??
     columns[0] ??
     null;
   const swipe = useSwipe((step) => {
@@ -271,7 +272,8 @@ export function defaultColumn(
 ): BoardColumnView | undefined {
   return (
     columns.find((c) => c.id === 'needs_input' && columnCount(c, permissions) > 0) ??
-    columns.find((c) => c.cards.length > 0)
+    // 06 §Backlog: parked work is never the column a phone opens on.
+    columns.find((c) => c.kind !== 'backlog' && c.cards.length > 0)
   );
 }
 

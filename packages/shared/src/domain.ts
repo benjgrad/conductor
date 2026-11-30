@@ -16,8 +16,12 @@ export const SessionStatusSchema = z.enum([
 ]);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
-/** `ticket.status` (02). */
+/**
+ * `ticket.status` (02). `backlog` (06 §Backlog): on the board, but no machine claims it until a person
+ * moves it to the queue (`ready`).
+ */
 export const TicketStatusSchema = z.enum([
+  'backlog',
   'ready',
   'claimed',
   'in_progress',

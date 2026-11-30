@@ -811,6 +811,23 @@ export interface PageRow {
   expires_at: Date;
 }
 
+/** ADR-0047: a user-level agent memory, for every later agent of the account. */
+export interface UserMemoryRow {
+  id: string;
+  /** FK CASCADE. Personal accounts (U-051): the account is the user. */
+  account_id: string;
+  /** A slug, unique per account. */
+  name: string;
+  description: string;
+  body: string;
+  /** The ticket whose agent saved it (no FK: the memory outlives it). */
+  source_ticket_id: string | null;
+  /** `agent:<ticket id, 8 chars>`. */
+  created_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
 /** 06 §Attachments: an attachment's bytes (TD-212). */
 export interface AttachmentContentRow {
   attachment_id: string;
@@ -878,4 +895,5 @@ export interface Tables {
   self_check_run: SelfCheckRunRow;
   github_webhook: GithubWebhookRow;
   github_webhook_delivery: GithubWebhookDeliveryRow;
+  user_memory: UserMemoryRow;
 }

@@ -100,6 +100,12 @@ export const DAEMON_FEATURE_RUN_GATE = 'run_gate';
  * gets a triage session with the `review` alias instead (read-only git, no `gh`).
  */
 export const DAEMON_FEATURE_TRIAGE = 'triage';
+/**
+ * ADR-0047: the daemon's outcome server has `save_memory` for a state with the `memory` tool
+ * (POST `API_PATHS.daemonSessionMemories`). A machine without it gets the state's tools without
+ * `memory` and a note in the prompt instead.
+ */
+export const DAEMON_FEATURE_MEMORY = 'memory';
 /** The `register.features` names conductor knows. */
 export const DAEMON_FEATURES = [
   DAEMON_FEATURE_ASSISTANT_JOB,
@@ -110,6 +116,7 @@ export const DAEMON_FEATURES = [
   DAEMON_FEATURE_PERMISSION_MODE,
   DAEMON_FEATURE_RUN_GATE,
   DAEMON_FEATURE_TRIAGE,
+  DAEMON_FEATURE_MEMORY,
 ] as const;
 
 /** M1-T11: a newer connection for the same machine id replaced this one. */

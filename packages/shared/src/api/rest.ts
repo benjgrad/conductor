@@ -171,6 +171,15 @@ export const API_PATHS = {
    */
   daemonSessionPages: (sessionId: string) => `/api/daemon/sessions/${sessionId}/pages`,
   /**
+   * ADR-0047: POST SaveMemoryRequest for the session's agent's `save_memory` (machine credential)
+   * → 201 SaveMemoryResponse (saved for the session's account; the same name again updates it).
+   */
+  daemonSessionMemories: (sessionId: string) => `/api/daemon/sessions/${sessionId}/memories`,
+  /** ADR-0047: GET → Memory[] (the signed-in account's saved agent memories, newest first). */
+  memories: '/api/memories',
+  /** ADR-0047: DELETE → 204 (one of the account's memories; another account's id is 404). */
+  memory: (id: string) => `/api/memories/${id}`,
+  /**
    * R4: POST RunGateRequest for the session's agent's `run_gate` (machine credential) → 201
    * RunGateSpec (the checks to run; the call is recorded as a `self_check_run`).
    */
@@ -1418,6 +1427,8 @@ export const ApiErrorSchema = z.object({
       'page_limit',
       /** ADR-0038: the page has expired (410). */
       'gone',
+      /** ADR-0047: the account already has MEMORIES_PER_ACCOUNT_MAX memories (409). */
+      'memory_limit',
     ]),
     message: z.string(),
     /** Validation details (zod issues / validator rule failures). */

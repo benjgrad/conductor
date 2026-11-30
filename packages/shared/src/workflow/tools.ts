@@ -297,6 +297,14 @@ export const TOOL_ALIASES = {
    * itself when a state has this alias (and the machine's daemon advertises DAEMON_FEATURE_PAGES).
    */
   pages: { builtin: [], allow: [], deny: [] },
+  /**
+   * ADR-0047: the `save_memory` MCP tool (a user-level memory, stored by conductor for the
+   * ticket's account and put in the prompt of that account's later agents, on any ticket and
+   * machine). No built-ins and no file access: the driver lists and pre-approves
+   * `mcp__conductor__save_memory` itself when a state has this alias (and the machine's daemon
+   * advertises DAEMON_FEATURE_MEMORY). Not a write alias: it changes nothing on the machine.
+   */
+  memory: { builtin: [], allow: [], deny: [] },
 } as const satisfies Record<string, ToolPolicyFragment>;
 
 export type ToolAlias = keyof typeof TOOL_ALIASES;

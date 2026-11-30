@@ -1,6 +1,6 @@
 {
   "function": "forcesDontAsk",
-  "description": "forcesDontAsk(tools) → whether the session runs in dontAsk: bash_readonly and no write alias (workflow/tools.ts)",
+  "description": "forcesDontAsk(tools) \u2192 whether the session runs in dontAsk: bash_readonly and no write alias (workflow/tools.ts)",
   "cases": [
     {
       "input": [],
@@ -81,6 +81,21 @@
         "nope"
       ],
       "expected": true
+    },
+    {
+      "input": [
+        "read",
+        "bash_readonly",
+        "memory"
+      ],
+      "expected": true
+    },
+    {
+      "input": [
+        "memory",
+        "edit"
+      ],
+      "expected": false
     }
   ]
 }

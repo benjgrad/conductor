@@ -7068,6 +7068,7 @@ pub const CONDUCTOR_PORT_ENV: &str = "CONDUCTOR_PORT";
 pub const DAEMON_AUTH_HEADER: &str = "authorization";
 pub const DAEMON_FEATURE_AGENT_ATTACHMENTS: &str = "agent_attachments";
 pub const DAEMON_FEATURE_ASSISTANT_JOB: &str = "assistant_job";
+pub const DAEMON_FEATURE_MEMORY: &str = "memory";
 pub const DAEMON_FEATURE_MESSAGE_ATTACHMENTS: &str = "message_attachments";
 pub const DAEMON_FEATURE_PAGES: &str = "pages";
 pub const DAEMON_FEATURE_PERMISSION_MODE: &str = "permission_mode";
@@ -7084,6 +7085,9 @@ pub const EXIT_RESTART_FOR_UPDATE: i32 = 75;
 pub const GH_MIN_VERSION: &str = "2.40.0";
 pub const GITHUB_PR_URL_RE: &str = "^https:\\/\\/github\\.com\\/[\\w.-]+\\/[\\w.-]+\\/pull\\/\\d+$";
 pub const LATEST_DAEMON_FILE: &str = "latest.json";
+pub const MEMORY_BODY_MAX_BYTES: usize = 8192;
+pub const MEMORY_DESCRIPTION_MAX: usize = 200;
+pub const MEMORY_NAME_MAX: usize = 64;
 pub const NO_CONVERSATION_REASON: &str = "no_conversation";
 pub const NO_OUTCOME_OUTPUT_CHARS: usize = 4000;
 pub const NO_PR_CHECKS_VALUE: &str = "0/0 passed";
@@ -7229,6 +7233,14 @@ pub const TOOL_ALIASES: &[(&str, ToolPolicyFragment)] = &[
                 "Bash(git commit:*)",
                 "Bash(git restore:*)",
             ],
+            deny: &[],
+        },
+    ),
+    (
+        "memory",
+        ToolPolicyFragment {
+            builtin: &[],
+            allow: &[],
             deny: &[],
         },
     ),

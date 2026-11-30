@@ -49,6 +49,7 @@ import type {
   SelfCheckRunRow,
   GithubWebhookRow,
   GithubWebhookDeliveryRow,
+  UserMemoryRow,
   SessionRow,
   TicketProposalDecisionRow,
   Tables,
@@ -584,6 +585,17 @@ const page: ColumnSpec<PageRow> = {
   created_at: col('timestamptz', NN),
   expires_at: col('timestamptz', NN),
 };
+const user_memory: ColumnSpec<UserMemoryRow> = {
+  id: col('uuid', NN),
+  account_id: col('uuid', NN),
+  name: col(t, NN),
+  description: col(t, NN),
+  body: col(t, NN),
+  source_ticket_id: col('uuid', NULL),
+  created_by: col(t, NULL),
+  created_at: col('timestamptz', NN),
+  updated_at: col('timestamptz', NN),
+};
 const self_check_run: ColumnSpec<SelfCheckRunRow> = {
   id: col('uuid', NN),
   account_id: col('uuid', NN),
@@ -649,6 +661,7 @@ const SCHEMA: Schema = {
   self_check_run,
   github_webhook,
   github_webhook_delivery,
+  user_memory,
 };
 /** The tables M1/M1b created: every one carries `account_id` since M2-T03. */
 const M1_TABLES = [
@@ -954,6 +967,7 @@ describe('migrations', () => {
           'self_check_run',
           'github_webhook',
           'github_webhook_delivery',
+          'user_memory',
         ].sort(),
       );
     } finally {
@@ -1779,6 +1793,26 @@ describe('schema (migrated test database)', () => {
         delivery,
       ),
       '23505',
+    );
+
+    // ADR-0047: a user-level memory (one name per account; the body's size is bounded).
+    await pool.query(
+      "INSERT INTO user_memory (account_id, name, description, body) VALUES ($1, 'flags', 'd', 'b')",
+      [LOCAL_ACCOUNT_ID],
+    );
+    await expectPgError(
+      pool.query(
+        "INSERT INTO user_memory (account_id, name, description, body) VALUES ($1, 'flags', 'd', 'c')",
+        [LOCAL_ACCOUNT_ID],
+      ),
+      '23505',
+    );
+    await expectPgError(
+      pool.query(
+        "INSERT INTO user_memory (account_id, name, description, body) VALUES ($1, 'big', 'd', repeat('x', 8193))",
+        [LOCAL_ACCOUNT_ID],
+      ),
+      '23514',
     );
 
     // Every table has exactly the row just written.

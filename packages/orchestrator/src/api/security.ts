@@ -163,6 +163,8 @@ const DAEMON_POSTS: ReadonlySet<string> = new Set([
   API_PATHS.daemonSessionAttachments(':id'),
   // ADR-0038: the daemon publishing its agent's page (JSON).
   API_PATHS.daemonSessionPages(':id'),
+  // ADR-0047: the daemon saving its agent's memory (JSON).
+  API_PATHS.daemonSessionMemories(':id'),
   // R4: the daemon's run_gate spec request and its outcome (JSON).
   API_PATHS.daemonSessionGate(':id'),
   API_PATHS.daemonSessionGateResult(':id'),

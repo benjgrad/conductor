@@ -31,6 +31,11 @@
 //! tool alias). Its bounds are checked here; the call waits for the orchestrator and returns the
 //! page URL. Refused after complete_state, like attach_file.
 //!
+//! ADR-0047 (Rust only): `save_memory({name, description, body})` is listed only when the
+//! registration has an `on_save_memory` handler (the daemon gives one to a state with the `memory`
+//! tool alias). Its bounds are checked here; the call waits for the orchestrator, which stores it
+//! for the session's user. Refused after complete_state, like publish_page.
+//!
 //! R4 (Rust only): `run_gate({transition})` is listed only when the registration has an
 //! `on_run_gate` handler (the daemon gives one to a working agent) and at least one allowed
 //! transition runs checks (`AgentTransitionOption.checks`). The call waits for the checks (the
@@ -93,6 +98,8 @@ pub const OUTCOME_TOOL_NAMES: [&str; 2] = [COMPLETE_STATE_TOOL, ASK_USER_TOOL];
 pub const ATTACH_FILE_TOOL: &str = "mcp__conductor__attach_file";
 /// ADR-0038: added to `--allowedTools` when the session's state has the `pages` tool alias.
 pub const PUBLISH_PAGE_TOOL: &str = "mcp__conductor__publish_page";
+/// ADR-0047: added to `--allowedTools` when the session's state has the `memory` tool alias.
+pub const SAVE_MEMORY_TOOL: &str = "mcp__conductor__save_memory";
 /// R4: added to `--allowedTools` when the session gets `run_gate`.
 pub const RUN_GATE_TOOL: &str = "mcp__conductor__run_gate";
 
@@ -276,6 +283,8 @@ pub fn checked_transitions(transitions: Option<&[AgentTransitionOption]>) -> Vec
 }
 
 pub const PUBLISH_PAGE_AFTER_COMPLETE: &str = "Not published: complete_state was already recorded for this state. Publish pages before you call complete_state. End your turn now.";
+pub const SAVE_MEMORY_AFTER_COMPLETE: &str = "Not saved: complete_state was already recorded for this state. Save memories before you call complete_state. End your turn now.";
+const SAVE_MEMORY_DESCRIPTION: &str = "Save something this user wants every future agent of theirs to know (how their environment works, a preference, a convention), at user level: any repo, any machine, never shared with other users or committed to the repository. Use this instead of writing memory files: files outside your worktree are refused. A later agent gets it in its prompt. The same `name` again replaces that memory, so keep names stable. Don't save secrets, credentials or details that only matter to this ticket.";
 const PUBLISH_PAGE_DESCRIPTION: &str = "Publish one rendered HTML page (a mockup, a diagram, a data walkthrough) for the human, hosted by conductor; it is never committed to the repository. `html` is one self-contained document: inline <style> and <script> only, images as data: URLs; anything external (scripts, stylesheets, fonts, fetch) is blocked. At most 2 MB. It expires after `ttl_days` (default 7, at most 30). `share: true` also returns a link that opens without signing in (off by default). Returns the page URL: add it to your result's `pages` so the human can open it from the card.";
 const PERMISSION_DESCRIPTION: &str = "Conductor's permission prompt tool: Claude Code calls it when a tool call needs a human's approval. Do not call it yourself.";
 
@@ -583,6 +592,15 @@ pub type PublishPageHandler = Arc<
         + Send
         + Sync,
 >;
+/// ADR-0047: saves a memory: Ok(text for the agent) or Err(why it wasn't saved).
+pub type SaveMemoryHandler = Arc<
+    dyn Fn(
+            crate::attachments::memory::SaveMemoryRequest,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;
 /// R4: what `run_gate` was called with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunGateRequest {
@@ -613,6 +631,8 @@ pub struct OutcomeHandlers {
     pub on_attach_file: Option<AttachFileHandler>,
     /// ADR-0038: publishes a `publish_page`. None → the tool isn't listed.
     pub on_publish_page: Option<PublishPageHandler>,
+    /// ADR-0047: saves a `save_memory`. None → the tool isn't listed.
+    pub on_save_memory: Option<SaveMemoryHandler>,
     /// R4: runs a `run_gate`. None (or no transition with checks) → the tool isn't listed.
     pub on_run_gate: Option<RunGateHandler>,
 }
@@ -921,6 +941,46 @@ impl Outcome {
         }
     }
 
+    async fn save_memory(&self, args: &Map<String, Value>) -> CallToolResult {
+        let field = |k: &str| match args.get(k) {
+            Some(Value::String(v)) => Ok(v.clone()),
+            _ => Err(invalid(format!("{k}: expected a string"))),
+        };
+        let req = match (field("name"), field("description"), field("body")) {
+            (Ok(name), Ok(description), Ok(body)) => {
+                crate::attachments::memory::SaveMemoryRequest {
+                    name,
+                    description,
+                    body,
+                }
+            }
+            (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return e,
+        };
+        if let Err(why) = crate::attachments::memory::check(&req) {
+            return invalid(why);
+        }
+        let handler = {
+            let e = lock(&self.entry);
+            if e.completed {
+                return text(SAVE_MEMORY_AFTER_COMPLETE);
+            }
+            match e.handlers.on_save_memory.clone() {
+                Some(h) => h,
+                None => {
+                    return CallToolResult::error(vec![ContentBlock::text(
+                        "Not saved: this step can't save memories.",
+                    )]);
+                }
+            }
+        };
+        match handler(req).await {
+            Ok(t) => text(t),
+            Err(why) => {
+                CallToolResult::error(vec![ContentBlock::text(format!("Not saved: {why}"))])
+            }
+        }
+    }
+
     async fn run_gate(&self, args: &Map<String, Value>) -> CallToolResult {
         let transition = match args.get("transition") {
             Some(Value::String(t)) if (1..=TRANSITION_NAME_MAX).contains(&js_len(t.trim())) => {
@@ -1058,13 +1118,14 @@ impl ServerHandler for Outcome {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let (description, can_attach, can_publish, gate) = {
+        let (description, can_attach, can_publish, can_remember, gate) = {
             let e = lock(&self.entry);
             let checked = checked_transitions(e.transitions.as_deref());
             (
                 complete_state_description(e.transitions.as_deref()),
                 e.handlers.on_attach_file.is_some(),
                 e.handlers.on_publish_page.is_some(),
+                e.handlers.on_save_memory.is_some(),
                 (e.handlers.on_run_gate.is_some() && !checked.is_empty()).then(|| {
                     (
                         run_gate_description(&checked),
@@ -1185,6 +1246,24 @@ impl ServerHandler for Outcome {
                 .with_meta(always_load()),
             );
         }
+        if can_remember {
+            tools.push(
+                Tool::new(
+                    "save_memory",
+                    SAVE_MEMORY_DESCRIPTION,
+                    schema(json!({
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "minLength": 1, "maxLength": conductor_protocol::MEMORY_NAME_MAX, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$", "description": "A stable slug, e.g. \"local-feature-flags\"; the same name replaces the memory"},
+                            "description": {"type": "string", "minLength": 1, "maxLength": conductor_protocol::MEMORY_DESCRIPTION_MAX, "description": "One line: what it is about"},
+                            "body": {"type": "string", "minLength": 1, "description": "What to remember, in Markdown (at most 8 KB)"},
+                        },
+                        "required": ["name", "description", "body"],
+                    })),
+                )
+                .with_meta(always_load()),
+            );
+        }
         if let Some((description, names)) = gate {
             tools.push(
                 Tool::new(
@@ -1219,6 +1298,7 @@ impl ServerHandler for Outcome {
             "permission" => self.permission(&args).await,
             "attach_file" => self.attach_file(&args).await,
             "publish_page" => self.publish_page(&args).await,
+            "save_memory" => self.save_memory(&args).await,
             "run_gate" => self.run_gate(&args).await,
             other => {
                 return Err(ErrorData::invalid_params(
@@ -1639,6 +1719,7 @@ mod tests {
             }),
             on_attach_file: None,
             on_publish_page: None,
+            on_save_memory: None,
             on_run_gate: None,
         }
     }
@@ -1868,6 +1949,64 @@ mod tests {
                 html: "<p>x</p>".into(),
                 ttl_days: Some(3),
                 share: true,
+            }]
+        );
+        s.close().await;
+    }
+
+    #[tokio::test]
+    async fn save_memory_is_listed_with_a_handler_checks_bounds_and_is_refused_after_complete_state()
+     {
+        use crate::attachments::memory::SaveMemoryRequest;
+        let s = server().await;
+        let c0 = connect(register(&s, None).0.url()).await;
+        assert!(
+            !c0.list_tools()
+                .await
+                .iter()
+                .any(|t| t["name"] == "save_memory")
+        );
+
+        let seen: Arc<Mutex<Vec<SaveMemoryRequest>>> = Arc::default();
+        let calls = Calls::default();
+        let mut h = handlers(&calls, None);
+        let log = seen.clone();
+        h.on_save_memory = Some(Arc::new(move |req: SaveMemoryRequest| {
+            log.lock().unwrap().push(req.clone());
+            Box::pin(async move { Ok("Saved memory \"flags\".".to_string()) })
+        }));
+        let reg = s.register(h, OutcomeRegisterOptions::default());
+        let c = connect(reg.url()).await;
+        let tools = c.list_tools().await;
+        let tool = tools.iter().find(|t| t["name"] == "save_memory").unwrap();
+        assert_eq!(
+            tool["inputSchema"]["required"],
+            json!(["name", "description", "body"])
+        );
+
+        let ok = json!({"name": "flags", "description": "Feature flags", "body": "Set locally."});
+        assert_eq!(
+            c.text("save_memory", ok.clone()).await,
+            "Saved memory \"flags\"."
+        );
+        // Bounds are checked before the handler runs.
+        assert!(c.call("save_memory", json!({"name": "flags"})).await.1);
+        assert!(
+            c.call(
+                "save_memory",
+                json!({"name": "Not A Slug", "description": "d", "body": "b"})
+            )
+            .await
+            .1
+        );
+        c.text("complete_state", json!({"result": {}})).await;
+        assert_eq!(c.text("save_memory", ok).await, SAVE_MEMORY_AFTER_COMPLETE);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![SaveMemoryRequest {
+                name: "flags".into(),
+                description: "Feature flags".into(),
+                body: "Set locally.".into(),
             }]
         );
         s.close().await;

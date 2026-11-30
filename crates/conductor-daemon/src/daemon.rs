@@ -35,14 +35,14 @@ use conductor_protocol::StartSessionPayloadAttachmentsItem as AttachmentRef;
 use conductor_protocol::tool_policy::{forces_dont_ask, resolve_tool_policy};
 use conductor_protocol::{
     AssistantJobPayload, DAEMON_AUTH_HEADER, DAEMON_FEATURE_AGENT_ATTACHMENTS,
-    DAEMON_FEATURE_ASSISTANT_JOB, DAEMON_FEATURE_MESSAGE_ATTACHMENTS, DAEMON_FEATURE_PAGES,
-    DAEMON_FEATURE_PERMISSION_MODE, DAEMON_FEATURE_RUN_GATE, DAEMON_FEATURE_TICKET_ATTACHMENTS,
-    DAEMON_FEATURE_TRIAGE, DaemonToOrchestrator, EvaluateConditionsArgs, KillPayload,
-    NO_CONVERSATION_REASON, NO_OUTCOME_OUTPUT_CHARS, OrchestratorToDaemon, PROTOCOL_VERSION,
-    PermissionDecisionPayload, RunActionPayload, RunActionPayloadAction, RunCmdPayload,
-    STDERR_TAIL_CHARS, STDERR_TAIL_LINES, SendInputPayload, SendMessagePayload,
-    SessionEventPayload, StartSessionPayload, TranscriptPayload, WorktreeStatusPayloadSessionsItem,
-    auth::daemon_auth_header_value,
+    DAEMON_FEATURE_ASSISTANT_JOB, DAEMON_FEATURE_MEMORY, DAEMON_FEATURE_MESSAGE_ATTACHMENTS,
+    DAEMON_FEATURE_PAGES, DAEMON_FEATURE_PERMISSION_MODE, DAEMON_FEATURE_RUN_GATE,
+    DAEMON_FEATURE_TICKET_ATTACHMENTS, DAEMON_FEATURE_TRIAGE, DaemonToOrchestrator,
+    EvaluateConditionsArgs, KillPayload, NO_CONVERSATION_REASON, NO_OUTCOME_OUTPUT_CHARS,
+    OrchestratorToDaemon, PROTOCOL_VERSION, PermissionDecisionPayload, RunActionPayload,
+    RunActionPayloadAction, RunCmdPayload, STDERR_TAIL_CHARS, STDERR_TAIL_LINES, SendInputPayload,
+    SendMessagePayload, SessionEventPayload, StartSessionPayload, TranscriptPayload,
+    WorktreeStatusPayloadSessionsItem, auth::daemon_auth_header_value,
 };
 
 /// 06 §Attachments (chat): a message's attachment refs as the ones a start carries (the same
@@ -812,6 +812,8 @@ impl Core {
                 DAEMON_FEATURE_RUN_GATE,
                 // ADR-0043: its tool policy knows the `triage` alias.
                 DAEMON_FEATURE_TRIAGE,
+                // ADR-0047: its outcome server has `save_memory`.
+                DAEMON_FEATURE_MEMORY,
             ],
         });
         // Local mode keeps M1's `enrollment_token: null`; an enrolled daemon authenticates on the
@@ -1881,6 +1883,8 @@ impl Core {
         });
         // ADR-0038: a state with the `pages` tool gets `publish_page` (posting to the same server).
         opts.publish_pages = p.tools.iter().any(|t| t == "pages");
+        // ADR-0047: a state with the `memory` tool gets `save_memory` (posting to the same server).
+        opts.save_memories = p.tools.iter().any(|t| t == "memory");
         // R4: a working agent gets `run_gate` (the driver lists it when a transition runs checks).
         opts.run_gate = opts
             .attach

@@ -196,6 +196,23 @@ async fn r7_a_read_only_shell_start_runs_in_dont_ask() {
     }
 }
 
+/// ADR-0047: a start whose `tools` list `memory` gives the agent `save_memory`; others don't.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn adr_0047_a_memory_start_gets_save_memory() {
+    let c = Ctx::new().await;
+    let drv = driver(complete(json!({})));
+    c.make(drv.clone(), Make::default());
+    c.registered_and_asked().await;
+    let starts = [(json!(["read", "memory"]), true), (json!(["read"]), false)];
+    for (i, (tools, _)) in starts.iter().enumerate() {
+        c.send(&c.start(Uuid::new_v4(), json!({ "tools": tools }), 1).msg);
+        c.until_true(|| c.events(Some("exit")).len() > i).await;
+    }
+    for (i, (tools, saves)) in starts.iter().enumerate() {
+        assert_eq!(drv.starts()[i].save_memories, *saves, "{tools}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn adr_0009_a_reviewer_start_is_fresh_read_only_and_never_replaces_the_worker_s_stored_id() {
     let c = Ctx::new().await;

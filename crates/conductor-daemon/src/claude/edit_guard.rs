@@ -41,6 +41,10 @@ use crate::platform::{Platform, hook_command, win_path, write_private_file};
 /// The file tools the hook checks.
 pub const EDIT_GUARD_MATCHER: &str = "Edit|Write|MultiEdit|NotebookEdit";
 
+/// ADR-0047: how to keep something for later instead (memory files outside the worktree are
+/// refused like any other path; the guard's rules don't change).
+pub const MEMORY_HINT: &str = " To keep something for this user's future sessions, use the save_memory tool if this step has it.";
+
 /// The `hook` subcommand words before the worktree.
 pub const EDIT_GUARD_SUBCOMMAND: [&str; 2] = ["hook", "edit-guard"];
 
@@ -341,7 +345,7 @@ pub fn check(
         }
         if outside(platform, &root, &canon(platform, &p, fs)?) {
             return Err(format!(
-                "file edits are limited to the session worktree ({root}); refused {target}"
+                "file edits are limited to the session worktree ({root}); refused {target}.{MEMORY_HINT}"
             ));
         }
     }
@@ -482,6 +486,13 @@ mod tests {
             "/d/wt/lnk/../evil", // the kernel follows lnk first: secret/evil
             "~/.zshrc",
             "~",
+            // ADR-0047: Claude Code's memory files, the user's CLAUDE.md and skills stay refused
+            // (save_memory is the supported path).
+            "~/.claude/projects/-d-wt/memory/MEMORY.md",
+            "~/.claude/projects/x/memory/feature-flags.md",
+            "~/.claude/CLAUDE.md",
+            "~/.claude/skills/s/SKILL.md",
+            "/home/me/.claude/settings.json",
         ] {
             let e = posix(bad).unwrap_err();
             assert!(
@@ -489,6 +500,7 @@ mod tests {
                 "{bad}: {e}"
             );
         }
+        assert!(posix("/etc/hosts").unwrap_err().ends_with(MEMORY_HINT));
         assert!(posix("README.md").unwrap_err().contains("must be absolute"));
         assert!(
             posix("/d/wt/loop/x")

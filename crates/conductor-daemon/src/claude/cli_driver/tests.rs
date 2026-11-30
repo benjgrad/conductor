@@ -359,6 +359,33 @@ fn allows_publish_page_only_with_pages_and_a_target() {
     assert!(!allowed(&o).contains(PUBLISH_PAGE_TOOL));
 }
 
+/// ADR-0047: `--allowedTools` gets save_memory only for a state with the `memory` tool, and only
+/// with an attach target (the orchestrator to post to); a reviewer gets neither.
+#[test]
+fn allows_save_memory_only_with_memory_and_a_target() {
+    let allowed = |o: &DriverStartOptions| {
+        let args = build_claude_args(o, "{}", "/tmp/s/settings.json", &PermissionArgs::Host);
+        let i = args.iter().position(|a| a == "--allowedTools").unwrap();
+        args[i + 1].clone()
+    };
+    let target = crate::attachments::upload::AttachTarget {
+        base: reqwest::Url::parse("http://127.0.0.1:7400/").unwrap(),
+        credential: None,
+        session_id: "s".into(),
+        roots: vec![],
+    };
+    let mut o = base_opts();
+    o.save_memories = true;
+    assert!(!allowed(&o).contains(SAVE_MEMORY_TOOL));
+    o.attach = Some(target);
+    assert!(allowed(&o).contains(SAVE_MEMORY_TOOL));
+    o.review = true;
+    assert!(!allowed(&o).contains(SAVE_MEMORY_TOOL));
+    o.review = false;
+    o.save_memories = false;
+    assert!(!allowed(&o).contains(SAVE_MEMORY_TOOL));
+}
+
 #[test]
 fn emits_exactly_the_adr_0005_0006_flags_for_a_new_session() {
     let mut o = base_opts();
@@ -1699,6 +1726,7 @@ fn noop_handlers() -> OutcomeHandlers {
         on_permission_request: None,
         on_attach_file: None,
         on_publish_page: None,
+        on_save_memory: None,
         on_run_gate: None,
     }
 }

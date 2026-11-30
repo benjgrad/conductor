@@ -79,6 +79,9 @@ pub struct DriverStartOptions {
     /// ADR-0038: the state has the `pages` tool alias, so the agent gets `publish_page` (posting
     /// to `attach`'s orchestrator; never for a reviewer, never without `attach`).
     pub publish_pages: bool,
+    /// ADR-0047: the state has the `memory` tool alias, so the agent gets `save_memory` (posting
+    /// to `attach`'s orchestrator; never for a reviewer, never without `attach`).
+    pub save_memories: bool,
     /// ADR-0039: `start_session.permission_mode` is `bypassPermissions` ("skip permissions"), so
     /// a working agent runs with `--permission-mode bypassPermissions` instead of auto. Ignored for
     /// a reviewer (it keeps dontAsk).
@@ -136,6 +139,7 @@ impl DriverStartOptions {
             add_dirs: Vec::new(),
             attach: None,
             publish_pages: false,
+            save_memories: false,
             skip_permissions: false,
             run_gate: None,
             dont_ask: false,

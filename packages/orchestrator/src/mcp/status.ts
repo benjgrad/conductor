@@ -20,7 +20,8 @@ import {
  * - `agent`: an agent is working.
  * - `checks`: conductor is checking (pre-PR checks, review, PR conditions) or waiting on an event.
  * - `machine`: queued for a machine, or its machine was lost.
- * - `nobody`: finished (done, failed, cancelled).
+ * - `nobody`: finished (done, failed, cancelled), or parked in the Backlog (06 §Backlog): nothing
+ *   runs until someone moves it to the queue, and it doesn't need an answer.
  */
 export type WaitingOn = 'you' | 'you_on_board' | 'agent' | 'checks' | 'machine' | 'nobody';
 
@@ -40,7 +41,13 @@ export function waitingOn(
   card: CardLike,
   opts: { gated?: ReadonlySet<string>; ticketStatus?: TicketStatus } = {},
 ): WaitingOn {
-  if (opts.ticketStatus === 'done' || opts.ticketStatus === 'cancelled') return 'nobody';
+  if (
+    opts.ticketStatus === 'done' ||
+    opts.ticketStatus === 'cancelled' ||
+    opts.ticketStatus === 'backlog'
+  ) {
+    return 'nobody';
+  }
   const status = card.status;
   if (status === null) return 'machine';
   if (status === 'done' || status === 'failed') return 'nobody';
@@ -155,6 +162,9 @@ export function statusLine({
     case 'nobody':
       if (ticketStatus === 'cancelled') {
         return 'Cancelled: nothing runs. reopen_ticket sends it back to the agent.';
+      }
+      if (ticketStatus === 'backlog') {
+        return 'In the backlog: no agent picks it up until move_ticket sends it to the queue.';
       }
       return card.status === 'failed'
         ? 'Failed: nothing runs. reopen_ticket sends it back to the agent.'

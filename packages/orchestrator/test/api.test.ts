@@ -554,8 +554,9 @@ describe('tickets and board', () => {
     expect(res.status).toBe(200);
     const board = BoardResponseSchema.parse(res.body);
 
-    // ADR-0010: an ordered list, Queued first, then the conductor states.
+    // ADR-0010: an ordered list, Backlog (06 §Backlog) and Queued first, then the conductor states.
     expect(board.columns.map((c) => c.id)).toEqual([
+      'backlog',
       'queued',
       'planning',
       'implementing',

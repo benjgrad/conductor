@@ -1,5 +1,6 @@
 import {
   compareQueued,
+  QUEUED_COLUMN_ID,
   CONDUCTOR_WORKFLOW_ID,
   ticketBaseOf,
   toBoardCard,
@@ -54,6 +55,9 @@ function sortColumn(kind: BoardColumnInfo['kind'], cards: BoardCard[]): BoardCar
     ms(a.created_at) - ms(b.created_at) || a.ticket_id.localeCompare(b.ticket_id);
   const recentFirst = (a: BoardCard, b: BoardCard) => ms(b.updated_at) - ms(a.updated_at);
   switch (kind) {
+    case 'backlog':
+    // 06 §Backlog: no hand order (a move clears queue_position): priority, then age.
+    // falls through
     case 'queued':
       // 06 §Queue order: hand order, then priority, then age (the claim's order).
       return cards.sort(compareQueued);
@@ -133,7 +137,7 @@ export function loadBoard(db: Db, accountId: string): Promise<BoardResponse> {
         ticket,
       );
       // placeCard only returns ids of `layout`; anything else would be a bug, shown in Queued.
-      (cards.get(card.column) ?? cards.get(layout[0]!.id)!).push(card);
+      (cards.get(card.column) ?? cards.get(QUEUED_COLUMN_ID)!).push(card);
     }
     const columns = layout.map((c) => ({
       id: c.id,

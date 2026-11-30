@@ -352,14 +352,20 @@ export const CONDUCTOR_V4_DEF: WorkflowDefinition = WorkflowDefinitionSchema.par
 
 // ---------------------------------------------------------------- board columns (ADR-0010)
 
-/** The implicit first column: sessions no machine has claimed yet. */
+/** The implicit queue column: sessions no machine has claimed yet. */
 export const QUEUED_COLUMN_ID = 'queued';
 
-/** What a column is: the implicit queue, or the type of the state it shows. */
-export type BoardColumnKind = 'queued' | StateType;
+/**
+ * 06 §Backlog: the implicit first column, left of Queued: `backlog` tickets, which no machine
+ * claims until a person moves them to the queue.
+ */
+export const BACKLOG_COLUMN_ID = 'backlog';
+
+/** What a column is: the backlog, the implicit queue, or the type of the state it shows. */
+export type BoardColumnKind = 'backlog' | 'queued' | StateType;
 
 export interface BoardColumnInfo {
-  /** `queued` or a state name. */
+  /** `backlog`, `queued` or a state name. */
   id: string;
   title: string;
   kind: BoardColumnKind;
@@ -374,16 +380,20 @@ export function stateTitle(def: Pick<WorkflowDefinition, 'states'>, name: string
 }
 
 /**
- * The board's columns, left to right: Queued, then `def.columns` (ADR-0010). `def` is the latest
+ * The board's columns, left to right: Backlog (06 §Backlog), Queued, then `def.columns` (ADR-0010). `def` is the latest
  * `conductor` version; null (not seeded, e.g. a test database) or a definition without `columns`
  * falls back to conductor v1's layout, so the board always has the same shape.
  */
 export function boardColumns(def: WorkflowDefinition | null): BoardColumnInfo[] {
   const d = def?.columns !== undefined ? def : CONDUCTOR_V1_DEF;
-  const out: BoardColumnInfo[] = [{ id: QUEUED_COLUMN_ID, title: 'Queued', kind: 'queued' }];
+  const out: BoardColumnInfo[] = [
+    { id: BACKLOG_COLUMN_ID, title: 'Backlog', kind: 'backlog' },
+    { id: QUEUED_COLUMN_ID, title: 'Queued', kind: 'queued' },
+  ];
   for (const id of d.columns ?? []) {
     const state = d.states[id];
-    if (state === undefined) continue;
+    // A state that shares an implicit column's id can't be a column of its own.
+    if (state === undefined || id === BACKLOG_COLUMN_ID || id === QUEUED_COLUMN_ID) continue;
     out.push({ id, title: stateTitle(d, id), kind: state.type });
   }
   return out;

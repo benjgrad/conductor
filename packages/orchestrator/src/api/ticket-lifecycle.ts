@@ -11,6 +11,13 @@ import { latestSession, sessionlessCardUpserted } from './tickets.js';
 // session's own path (the engine's operator.cancel, reopenSession); a queued one with none is
 // only a ticket row, so its status flips here: `cancelled` (the claim takes only `ready`) and
 // back. Its event row has no session (event.session_id is nullable); the ticket is in the payload.
+// 06 §Backlog: moving a session-less ticket between Queued (`ready`) and Backlog (`backlog`) is the
+// same flip; MCP's move_ticket shares it.
+
+/** Ticket statuses a session-less flip goes between. */
+type SessionlessStatus = 'backlog' | 'ready' | 'cancelled';
+type SessionlessEvent =
+  'operator.cancel' | 'operator.reopen' | 'operator.backlog' | 'operator.enqueue';
 
 export type CancelTicketResult =
   | { status: 'applied'; events: BoardSseEvent[] }
@@ -44,9 +51,9 @@ type Sessionless<T> = { status: 'has_session'; sessionId: string } | T;
 async function flipSessionless(
   db: Db,
   ticketId: string,
-  from: 'ready' | 'cancelled',
-  to: 'ready' | 'cancelled',
-  type: 'operator.cancel' | 'operator.reopen',
+  from: readonly SessionlessStatus[],
+  to: SessionlessStatus,
+  type: SessionlessEvent,
   payload: Record<string, unknown>,
 ): Promise<
   Sessionless<
@@ -58,8 +65,11 @@ async function flipSessionless(
     if (!ticket) return { status: 'conflict', reason: 'the ticket is gone' } as const;
     const session = await latestSession(tx, ticketId);
     if (session) return { status: 'has_session', sessionId: session.id } as const;
-    if (ticket.status !== from) {
-      return { status: 'conflict', reason: `the ticket is ${ticket.status}, not ${from}` } as const;
+    if (!(from as readonly string[]).includes(ticket.status)) {
+      return {
+        status: 'conflict',
+        reason: `the ticket is ${ticket.status}, not ${from.join(' or ')}`,
+      } as const;
     }
     // 06 §Queue order: leaving the queue (or coming back to it) drops any hand-set place, so a
     // reopened ticket queues by priority, not at a stale rank.
@@ -104,10 +114,17 @@ export async function cancelTicket(
   };
   const peek = await latestSession(db, ticketId);
   if (peek) return viaEngine(peek.id);
-  const res = await flipSessionless(db, ticketId, 'ready', 'cancelled', 'operator.cancel', {
-    ...(reason !== undefined ? { reason } : {}),
-    actor,
-  });
+  const res = await flipSessionless(
+    db,
+    ticketId,
+    ['ready', 'backlog'],
+    'cancelled',
+    'operator.cancel',
+    {
+      ...(reason !== undefined ? { reason } : {}),
+      actor,
+    },
+  );
   // A claim made the session between the peek and the lock: cancel that (once; bounded).
   if (res.status === 'has_session') return viaEngine(res.sessionId);
   return res;
@@ -139,10 +156,45 @@ export async function reopenTicket(
   };
   const peek = await latestSession(db, ticketId);
   if (peek) return viaSession(peek.id);
-  const res = await flipSessionless(db, ticketId, 'cancelled', 'ready', 'operator.reopen', {
+  const res = await flipSessionless(db, ticketId, ['cancelled'], 'ready', 'operator.reopen', {
     actor,
   });
   if (res.status === 'has_session') return viaSession(res.sessionId);
   if (res.status === 'conflict') return res;
   return { status: 'applied', events: res.events, sessionId: null, text: null };
+}
+
+export type MoveTicketResult =
+  | { status: 'applied'; events: BoardSseEvent[] }
+  | { status: 'not_found' }
+  | { status: 'conflict'; reason: string };
+
+/** Where `moveTicket` puts a ticket: the Backlog or the queue (Queued). */
+export type MoveTicketTarget = 'backlog' | 'queue';
+
+/**
+ * 06 §Backlog: move a session-less ticket from Queued (`ready`) to the Backlog (`backlog`), or back.
+ * A ticket with a session (claimed, started, reopened or requeued) can't move: 409.
+ */
+export async function moveTicket(
+  db: Db,
+  accountId: string,
+  ticketId: string,
+  to: MoveTicketTarget,
+  actor: string,
+): Promise<MoveTicketResult> {
+  if (!(await inAccount(db, ticketId, accountId))) return { status: 'not_found' };
+  const res =
+    to === 'backlog'
+      ? await flipSessionless(db, ticketId, ['ready'], 'backlog', 'operator.backlog', { actor })
+      : await flipSessionless(db, ticketId, ['backlog'], 'ready', 'operator.enqueue', { actor });
+  if (res.status === 'has_session') {
+    return {
+      status: 'conflict',
+      reason:
+        'the ticket has a session: only a queued ticket no machine has started can move ' +
+        (to === 'backlog' ? 'to the backlog' : 'to the queue'),
+    };
+  }
+  return res;
 }

@@ -163,6 +163,8 @@ const byOldestQuestion = (a: BoardCard, b: BoardCard) => {
  * card stays put while status, badge and check events bump its `updated_at`.
  */
 const SORT_BY_KIND: Record<BoardColumnInfo['kind'], (a: BoardCard, b: BoardCard) => number> = {
+  // 06 §Backlog: priority, then age (a move to the backlog clears any hand-set place).
+  backlog: compareQueued,
   // 06 §Queue order: hand order, then priority, then age (the claim's order).
   queued: compareQueued,
   agent: byAge,
@@ -177,14 +179,16 @@ export interface BoardColumnView extends BoardColumnInfo {
   cards: BoardCard[];
 }
 
-/** The column queries: every card in exactly one column (unknown ids in the first), sorted. */
+/** The column queries: every card in exactly one column (unknown ids in Queued), sorted. */
 export function boardColumns(state: BoardState): BoardColumnView[] {
   const cols = (state.columns ?? EMPTY_BOARD.columns!).map((c) => ({
     ...c,
     cards: [] as BoardCard[],
   }));
+  // Unknown ids land in Queued, not the first column: that is the Backlog (06 §Backlog).
+  const fallback = cols.find((c) => c.kind === 'queued') ?? cols[0];
   for (const card of state.cards.values()) {
-    (cols.find((c) => c.id === card.column) ?? cols[0])?.cards.push(card);
+    (cols.find((c) => c.id === card.column) ?? fallback)?.cards.push(card);
   }
   for (const col of cols) col.cards.sort(SORT_BY_KIND[col.kind]);
   return cols;

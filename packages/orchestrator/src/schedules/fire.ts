@@ -16,7 +16,7 @@ import type { TicketRow, TicketScheduleRow } from '../db/types.js';
 // now, so missed runs are not caught up.
 
 /** A ticket still in play: not done, failed or cancelled (waiting on a person included). */
-const OPEN: ReadonlySet<TicketStatus> = new Set(['ready', 'claimed', 'in_progress']);
+const OPEN: ReadonlySet<TicketStatus> = new Set(['backlog', 'ready', 'claimed', 'in_progress']);
 
 export type FireOutcome =
   | { status: 'created'; ticket: TicketRow }

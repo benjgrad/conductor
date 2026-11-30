@@ -1,6 +1,7 @@
 import {
   CONDUCTOR_WORKFLOW_ID,
   foldLegacyRequirements,
+  BACKLOG_COLUMN_ID,
   QUEUED_COLUMN_ID,
   type WorkflowDefinition,
   type WorkflowDetail,
@@ -190,7 +191,8 @@ export function WorkflowsView({
         const counts: Record<string, number> = {};
         const bases: Record<string, number> = {};
         for (const card of board.columns.flatMap((c) => c.cards)) {
-          if (card.workflow_id === ID && card.column === QUEUED_COLUMN_ID) {
+          const unstarted = card.column === QUEUED_COLUMN_ID || card.column === BACKLOG_COLUMN_ID;
+          if (card.workflow_id === ID && unstarted) {
             if (typeof card.base === 'string') bases[card.base] = (bases[card.base] ?? 0) + 1;
           }
           if (card.workflow_id !== ID || card.workflow_state === null) continue;

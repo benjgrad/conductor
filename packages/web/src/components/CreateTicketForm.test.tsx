@@ -50,6 +50,28 @@ describe('CreateTicketForm (ADR-0010, ADR-0011)', () => {
     expect(sent).toEqual([expect.objectContaining({ workflow_id: 'conductor', kind: 'personal' })]);
   });
 
+  it('06 §Backlog: "Put in backlog" sends backlog: true; unchecked sends nothing', async () => {
+    const { sent, state, submit } = await setup();
+    const box = screen.getByRole<HTMLInputElement>('checkbox', { name: /Put in backlog/ });
+    expect(box.checked).toBe(false);
+    fireEvent.click(screen.getByRole('radio', { name: 'Work' }));
+    fireEvent.click(submit);
+    await waitFor(() => expect(state.created).toBe(true));
+    expect(sent[0]).not.toHaveProperty('backlog');
+
+    state.created = false;
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'Later' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: 'Work' }));
+    fireEvent.click(box);
+    fireEvent.click(submit);
+    await waitFor(() => expect(state.created).toBe(true));
+    expect(sent[1]).toMatchObject({ title: 'Later', backlog: true });
+    // Reset after create, like the other fields.
+    expect(box.checked).toBe(false);
+  });
+
   it("can't submit without a Work / Personal choice", async () => {
     const { sent, submit } = await setup();
     const radios = screen.getAllByRole<HTMLInputElement>('radio');

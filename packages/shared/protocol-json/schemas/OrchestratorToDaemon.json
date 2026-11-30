@@ -1454,6 +1454,7 @@
     "TicketStatus": {
       "type": "string",
       "enum": [
+        "backlog",
         "ready",
         "claimed",
         "in_progress",

@@ -479,6 +479,7 @@ describe('/mcp', () => {
       'list_schedules',
       'list_tickets',
       'message_agent',
+      'move_ticket',
       'propose_change',
       'reopen_ticket',
       'reorder_queue',
@@ -493,8 +494,8 @@ describe('/mcp', () => {
     ]);
     const tools = (list.json.result as { tools: { description: string }[] }).tools;
     for (const t of tools) expect(t.description.length).toBeLessThanOrEqual(700);
-    // ADR-0031 / ADR-0032 / ADR-0033 / ADR-0034: 33 tools (06 §Queue order added reorder_queue, R17
-    // simulate_workflow); the list is what every client loads first, so it
+    // ADR-0031 / ADR-0032 / ADR-0033 / ADR-0034: 34 tools (06 §Queue order added reorder_queue, R17
+    // simulate_workflow, 06 §Backlog move_ticket); the list is what every client loads first, so it
     // stays small. ADR-0033 raised the budget from 18 KB to 20 KB for the advisor tools, and its
     // P3 amendment to 22 KB for the change-proposal tools, and ADR-0034 to 23 KB for
     // decide_proposed_ticket, and R17 (Ben, 2026-11-11) to 24 KB for simulate_workflow.
@@ -658,6 +659,42 @@ describe('/mcp tools (approved set)', () => {
 
     await call(a.access, 'reorder_queue', { tickets: [] });
     expect(await queued()).toEqual([high, mid, low]);
+
+    // move_ticket and create_ticket {backlog} (06 §Backlog), on the same accounts.
+    const later = (
+      await call(a.access, 'create_ticket', {
+        title: 'later',
+        repo: 'github.com/acme/app',
+        body: '## Goal\nLater.',
+        kind: 'work',
+        backlog: true,
+      })
+    ).body.id as string;
+    const inBacklog = await call(a.access, 'get_ticket', { ticket: later });
+    expect(inBacklog.body).toMatchObject({
+      column: 'backlog',
+      status: 'backlog',
+      waiting_on: 'nobody',
+      status_line: expect.stringContaining('backlog') as string,
+    });
+    const listedBacklog = await call(a.access, 'list_tickets', { column: 'backlog' });
+    expect((listedBacklog.body.tickets as { id: string }[]).map((t) => t.id)).toEqual([later]);
+    expect((await call(a.access, 'move_ticket', { ticket: later, to: 'queue' })).isError).toBe(
+      false,
+    );
+    expect(await queued()).toEqual([high, mid, low]);
+    expect((await call(a.access, 'get_ticket', { ticket: later })).body.column).toBe('queued');
+    expect((await call(a.access, 'move_ticket', { ticket: high, to: 'backlog' })).isError).toBe(
+      false,
+    );
+    expect(await queued()).toEqual([mid, low]);
+    // Already there: conflict; another account's ticket: not_found.
+    expect(errorOf(await call(a.access, 'move_ticket', { ticket: high, to: 'backlog' })).code).toBe(
+      'conflict',
+    );
+    expect(errorOf(await call(b.access, 'move_ticket', { ticket: high, to: 'queue' })).code).toBe(
+      'not_found',
+    );
   });
 
   it('create_ticket without kind takes the account’s last kind on the repo (WF-T03)', async () => {

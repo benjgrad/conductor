@@ -15,6 +15,7 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 import { InMemoryBoardBus } from '../../src/contracts.js';
 import type { OutboxRow, SessionRow } from '../../src/db/types.js';
+import { moveTicket } from '../../src/api/ticket-lifecycle.js';
 import { claimWork } from '../../src/gateway/claim.js';
 import { ingestInventory } from '../../src/gateway/inventory.js';
 import { RequiredCaps } from '../../src/gateway/routing.js';
@@ -381,5 +382,22 @@ describe('claimWork queue order (06 §Queue order)', () => {
     await db.pool.query('UPDATE ticket SET queue_position = 1 WHERE id = $1', [other]);
     const mine = await queued(scope, 3, 2);
     expect(await claimed(m)).toBe(mine);
+  });
+});
+
+describe('claimWork and the Backlog (06 §Backlog)', () => {
+  it('never claims a backlog ticket; claims it once it is moved to the queue', async () => {
+    const scope = await newAccount(db.pool);
+    const m = await machine(scope, [repo('/src/q', 'github.com/org/q')]);
+    const t = await ticket(scope, 'github.com/org/q');
+    // Most urgent and hand-ranked first: still not taken while in the backlog.
+    await db.pool.query('UPDATE ticket SET priority = 0 WHERE id = $1', [t]);
+    expect((await moveTicket(db.pool, scope.account_id, t, 'backlog', 'ui')).status).toBe(
+      'applied',
+    );
+    const res = await claim(m);
+    expect(res).toEqual({ status: 'no_work', reason: 'no_ready_ticket' });
+    expect((await moveTicket(db.pool, scope.account_id, t, 'queue', 'ui')).status).toBe('applied');
+    expect(await claimed(m)).toBe(t);
   });
 });

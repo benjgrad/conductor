@@ -76,6 +76,14 @@ describe('waitingOn', () => {
     expect(waitingOn(card({ status: 'failed' }))).toBe('nobody');
     expect(waitingOn(card({ status: null }), { ticketStatus: 'cancelled' })).toBe('nobody');
   });
+
+  it('06 §Backlog: a backlog ticket waits on nobody, and says how to queue it', () => {
+    const c = card({ status: null });
+    expect(waitingOn(c, { ticketStatus: 'backlog' })).toBe('nobody');
+    expect(statusLine({ card: c, waiting: 'nobody', ticketStatus: 'backlog' })).toBe(
+      'In the backlog: no agent picks it up until move_ticket sends it to the queue.',
+    );
+  });
 });
 
 describe('statusLine', () => {

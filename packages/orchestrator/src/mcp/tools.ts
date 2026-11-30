@@ -1,5 +1,6 @@
 import {
   AdvisorGroupBySchema,
+  BACKLOG_COLUMN_ID,
   ChangeStatusSchema,
   CONDUCTOR_WORKFLOW_ID,
   compareQueued,
@@ -81,7 +82,7 @@ import {
   type ScheduleFailure,
 } from '../schedules/store.js';
 import { approveProposal, dismissProposal } from '../api/proposals.js';
-import { cancelTicket, reopenTicket } from '../api/ticket-lifecycle.js';
+import { cancelTicket, moveTicket, reopenTicket } from '../api/ticket-lifecycle.js';
 import { conductorDefaultAvailable, newestShippedConductor } from '../engine/seed.js';
 import { maxBoardEventId } from '../stream/board.js';
 import { capJson } from './cap.js';
@@ -225,7 +226,7 @@ const clip = (s: string, n: number): string => (s.length <= n ? s : s.slice(0, n
 
 /** list_tickets' `status` filter over ticket.status. `open` keeps failed tickets (they need a human). */
 const STATUS_FILTER: Record<'open' | 'done' | 'cancelled', ReadonlySet<TicketStatus>> = {
-  open: new Set(['ready', 'claimed', 'in_progress', 'failed']),
+  open: new Set(['backlog', 'ready', 'claimed', 'in_progress', 'failed']),
   done: new Set(['done']),
   cancelled: new Set(['cancelled']),
 };
@@ -636,8 +637,9 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
           base: unknown;
         }>('SELECT repo, body, kind, status, base FROM ticket WHERE id = $1', [t.id]);
         const row = r.rows[0]!;
+        const backlog = row.status === 'backlog';
         const waiting: WaitingOn =
-          row.status === 'done' || row.status === 'cancelled' ? 'nobody' : 'machine';
+          row.status === 'done' || row.status === 'cancelled' || backlog ? 'nobody' : 'machine';
         return ok({
           id: t.id,
           title: t.title,
@@ -645,11 +647,23 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
           kind: row.kind,
           base: ticketBaseOf(row.base),
           base_ref: null,
-          column: 'queued',
+          // 06 §Backlog: a backlog ticket has no session, so it is always this path.
+          column: backlog ? BACKLOG_COLUMN_ID : 'queued',
           status: row.status,
           waiting_on: waiting,
-          status_line:
-            waiting === 'nobody'
+          status_line: backlog
+            ? statusLine({
+                card: {
+                  status: null,
+                  input_request: null,
+                  human_transitions: [],
+                  checking: null,
+                  workflow_state: null,
+                },
+                waiting,
+                ticketStatus: 'backlog',
+              })
+            : waiting === 'nobody'
               ? 'Finished: nothing runs.'
               : 'Queued: waiting for a machine to start it.',
           cursor: await maxBoardEventId(db),
@@ -909,6 +923,8 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
           'Where the branch starts: a name in the workflow bases, or {ref, pr_into?}. Not available yet',
         ),
         workflow_id: z.string().min(1).max(100).optional(),
+        // 06 §Backlog: true creates it in the Backlog (move_ticket's description says what that is).
+        backlog: z.boolean().optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
@@ -1223,6 +1239,29 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
           for (const ev of res.events) deps.boardBus.publish(ev);
           return ok({ ok: true });
       }
+    },
+  );
+
+  register(
+    'move_ticket',
+    {
+      title: 'Backlog or queue a ticket',
+      description: 'Unstarted ticket to the Backlog (agents skip it) or back to the queue.',
+      inputSchema: {
+        ticket: z.string().max(64),
+        to: z.enum(['backlog', 'queue']),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ ticket, to }) => {
+      const t = await resolveTicket(db, accountId, ticket);
+      if ('error' in t) return t.error;
+      // As POST /api/tickets/:id/backlog and /enqueue (api/ticket-lifecycle.ts, 06 §Backlog).
+      const res = await moveTicket(db, accountId, t.id, to, UI_ACTOR);
+      if (res.status === 'not_found') return fail('not_found', `No ticket ${ticket}.`);
+      if (res.status === 'conflict') return fail('conflict', res.reason);
+      for (const ev of res.events) deps.boardBus.publish(ev);
+      return ok({ ok: true });
     },
   );
 

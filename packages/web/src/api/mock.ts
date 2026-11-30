@@ -1,5 +1,6 @@
 import {
   API_PATHS,
+  BACKLOG_COLUMN_ID,
   attachmentMime,
   attachmentProblem,
   CHAT_ATTACHMENT_MARK,
@@ -392,6 +393,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
   /** The ticket's status as the server keeps it, from its card (cancelled cards are badged). */
   function ticketStatusOf(card: BoardCard): TicketStatus {
     if (card.badges.includes('cancelled')) return 'cancelled';
+    if (card.column === BACKLOG_COLUMN_ID && card.session_id === null) return 'backlog';
     if (card.status === 'done') return 'done';
     if (card.status === 'failed' || card.status === 'lost') return 'failed';
     return card.session_id === null || card.status === null ? 'ready' : 'in_progress';
@@ -619,7 +621,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
       workflow_version: null,
       required_tags: req.required_tags,
       repo_allow_machines: req.repo_allow_machines,
-      status: 'ready',
+      status: req.backlog ? 'backlog' : 'ready',
       priority: req.priority,
       size: req.size,
       base: req.base ?? null,
@@ -635,7 +637,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
       workflow_id: ticket.workflow_id,
       workflow_state: null,
       status: null,
-      column: 'queued',
+      column: req.backlog ? BACKLOG_COLUMN_ID : 'queued',
       badges: [],
       checking: null,
       // ADR-0011 card fields (M1b-T01 contract; M1b-T07 owns the mock).
@@ -995,16 +997,47 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
     return machines.get(machineId)?.skip_permissions_default ?? null;
   }
 
-  /** A session-less ticket's status and its card: Queued, or the terminal column cancelled. */
-  function setSessionlessStatus(ticketId: string, status: 'ready' | 'cancelled') {
+  /** A session-less ticket's status and its card: Backlog, Queued, or the terminal column. */
+  function setSessionlessStatus(ticketId: string, status: 'backlog' | 'ready' | 'cancelled') {
     const t = ticketOf(ticketId);
     const at = new Date(Math.max(now().getTime(), Date.parse(t.updated_at) + 1)).toISOString();
     Object.assign(t, { status, updated_at: at });
     const card = cards.get(ticketId)!;
     const place = placeCard(status, null, { columns: COLUMNS, def: null });
-    const next: BoardCard = { ...card, column: place.column, badges: place.badges, updated_at: at };
+    // 06 §Queue order: leaving the queue (or coming back) drops a hand-set place.
+    const next: BoardCard = {
+      ...card,
+      column: place.column,
+      badges: place.badges,
+      queue_position: null,
+      updated_at: at,
+    };
     cards.set(ticketId, next);
     emit([{ type: 'card.upserted', session_id: null, ticket_id: ticketId, card: next }]);
+  }
+
+  function moveSessionless(
+    ticketId: string,
+    from: 'ready' | 'backlog',
+    to: 'ready' | 'backlog',
+  ): Promise<OkResponse> {
+    return reply((): OkResponse => {
+      const card = cards.get(ticketId);
+      if (!card) throw new ApiRequestError(404, 'not_found', `ticket ${ticketId} not found`);
+      if (card.session_id !== null) {
+        throw new ApiRequestError(
+          409,
+          'conflict',
+          'the ticket has a session: only a queued ticket no machine has started can move',
+        );
+      }
+      const t = ticketOf(ticketId);
+      if (t.status !== from) {
+        throw new ApiRequestError(409, 'conflict', `the ticket is ${t.status}, not ${from}`);
+      }
+      setSessionlessStatus(ticketId, to);
+      return { ok: true };
+    });
   }
 
   const api: MockApi = {
@@ -1012,9 +1045,9 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
       reply((): BoardResponse => {
         const columns = COLUMNS.map((c) => ({ ...c, cards: [] as BoardCard[] }));
         for (const card of cards.values()) {
-          (columns.find((c) => c.id === card.column) ?? columns[0]!).cards.push(
-            clone(withProposalCount(card)),
-          );
+          (
+            columns.find((c) => c.id === card.column) ?? columns.find((c) => c.kind === 'queued')!
+          ).cards.push(clone(withProposalCount(card)));
         }
         // The client re-sorts; the server pre-sorts (06). Order here is insertion order.
         return { columns, last_event_id: nextEventId - 1 };
@@ -1316,7 +1349,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
           throw new ApiRequestError(409, 'conflict', 'the ticket changed since it was loaded');
         }
         // ADR-0039: the base is fixed once a session starts.
-        if (req.base !== undefined && before.column !== 'queued') {
+        if (req.base !== undefined && before.column !== 'queued' && before.column !== 'backlog') {
           throw new ApiRequestError(
             403,
             'ticket_not_editable',
@@ -1399,8 +1432,12 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
       }
       return reply((): OkResponse => {
         const t = ticketOf(ticketId);
-        if (t.status !== 'ready') {
-          throw new ApiRequestError(409, 'conflict', `the ticket is ${t.status}, not ready`);
+        if (t.status !== 'ready' && t.status !== 'backlog') {
+          throw new ApiRequestError(
+            409,
+            'conflict',
+            `the ticket is ${t.status}, not ready or backlog`,
+          );
         }
         setSessionlessStatus(ticketId, 'cancelled');
         return { ok: true };
@@ -1423,6 +1460,10 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         return { ok: true };
       });
     },
+
+    // 06 §Backlog: only a session-less ticket moves between Queued and the Backlog.
+    moveToBacklog: (ticketId) => moveSessionless(ticketId, 'ready', 'backlog'),
+    moveToQueue: (ticketId) => moveSessionless(ticketId, 'backlog', 'ready'),
 
     listRepoChecks: () =>
       reply(() => ({

@@ -67,6 +67,8 @@ export function CreateTicketForm({
   const [priority, setPriority] = useState(DEFAULT_TICKET_PRIORITY);
   const [kind, setKind] = useState<TicketKind | null>(null);
   const [size, setSize] = useState<TicketSize | null>(null);
+  // 06 §Backlog: create it in the Backlog, where no agent picks it up yet.
+  const [backlog, setBacklog] = useState(false);
   // ADR-0039: the ticket's own base; null = its kind's default.
   const [base, setBase] = useState<BaseChoice>({ value: null, valid: true });
   const [baseKey, setBaseKey] = useState(0);
@@ -157,6 +159,7 @@ export function CreateTicketForm({
         ...(size !== null ? { size } : {}),
         ...(sendBase.value !== null ? { base: sendBase.value } : {}),
         ...(uploads.ids.length > 0 ? { attachment_ids: uploads.ids } : {}),
+        ...(backlog ? { backlog: true } : {}),
       });
       uploads.reset();
       setTitle('');
@@ -164,6 +167,7 @@ export function CreateTicketForm({
       setBodyKey((k) => k + 1);
       setKind(null);
       setSize(null);
+      setBacklog(false);
       setBase({ value: null, valid: true });
       setBaseKey((k) => k + 1);
       // The repo stays chosen; its ranking changed.
@@ -266,6 +270,10 @@ export function CreateTicketForm({
       <div className="wide">
         <AttachmentPicker api={api} uploads={uploads} />
       </div>
+      <label className="wide checkbox-field">
+        <input type="checkbox" checked={backlog} onChange={(e) => setBacklog(e.target.checked)} />
+        Put in backlog (no agent picks it up until you move it to the queue)
+      </label>
       <div className="form-actions">
         {confirming ? (
           <div className="sheet-confirm" role="alertdialog" aria-label="Discard this ticket?">

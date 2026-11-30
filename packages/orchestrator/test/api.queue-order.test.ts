@@ -141,6 +141,20 @@ describe('PUT / DELETE /api/queue/order', () => {
     expect(await positions([a])).toEqual([null]);
   });
 
+  it('06 §Backlog: a backlog ticket is out of the queue order and comes back unranked', async () => {
+    const a = await create('a');
+    const b = await create('b');
+    await send('PUT', API_PATHS.queueOrder, { ticket_ids: [b, a] });
+    expect((await send('POST', API_PATHS.ticketBacklog(b), {})).status).toBe(202);
+    expect(await positions([b])).toEqual([null]);
+    const res = await send('PUT', API_PATHS.queueOrder, { ticket_ids: [b, a] });
+    const out = QueueOrderResponseSchema.parse(res.body);
+    expect(out.skipped).toEqual([b]);
+    expect(out.ticket_ids).not.toContain(b);
+    expect((await send('POST', API_PATHS.ticketEnqueue(b), {})).status).toBe(202);
+    expect(await positions([b])).toEqual([null]);
+  });
+
   it('400 for an empty list, a repeated id or a non-uuid', async () => {
     const a = await create('a');
     for (const ticket_ids of [[], [a, a], ['nope']]) {

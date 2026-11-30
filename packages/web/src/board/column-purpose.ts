@@ -4,6 +4,7 @@ import type { BoardColumnInfo } from '@conductor/shared';
 
 /** The columns of the `conductor` and `routine` workflows, by id. */
 const BY_ID: Readonly<Record<string, string>> = {
+  backlog: 'Tickets no machine picks up until you move them to the queue.',
   queued: 'Tickets waiting for a machine.',
   planning: 'Agents plan tickets here.',
   implementing: 'Agents do the work here.',
@@ -15,6 +16,7 @@ const BY_ID: Readonly<Record<string, string>> = {
 
 /** Any other workflow's columns, by the type of state they show. */
 const BY_KIND: Readonly<Record<BoardColumnInfo['kind'], string>> = {
+  backlog: BY_ID.backlog!,
   queued: BY_ID.queued!,
   agent: 'An agent works on tickets here.',
   command: 'Checks run here.',

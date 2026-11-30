@@ -116,10 +116,14 @@ export function describeSchedule(cron: string, tz: string): string {
 
 /** A ticket still in play: a new run is skipped (or refused) while the last one is. */
 export function isOpenStatus(status: TicketStatus): boolean {
-  return status === 'ready' || status === 'claimed' || status === 'in_progress';
+  // 06 §Backlog: a ticket parked in the backlog is still in play.
+  return (
+    status === 'backlog' || status === 'ready' || status === 'claimed' || status === 'in_progress'
+  );
 }
 
 export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
+  backlog: 'Backlog',
   ready: 'Queued',
   claimed: 'Starting',
   in_progress: 'Running',

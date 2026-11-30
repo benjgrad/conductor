@@ -6523,6 +6523,8 @@ pub struct StartedEventDataPortRange {
     PartialOrd,
 )]
 pub enum TicketStatus {
+    #[serde(rename = "backlog")]
+    Backlog,
     #[serde(rename = "ready")]
     Ready,
     #[serde(rename = "claimed")]
@@ -6539,6 +6541,7 @@ pub enum TicketStatus {
 impl ::std::fmt::Display for TicketStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
+            Self::Backlog => f.write_str("backlog"),
             Self::Ready => f.write_str("ready"),
             Self::Claimed => f.write_str("claimed"),
             Self::InProgress => f.write_str("in_progress"),
@@ -6552,6 +6555,7 @@ impl ::std::str::FromStr for TicketStatus {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
+            "backlog" => Ok(Self::Backlog),
             "ready" => Ok(Self::Ready),
             "claimed" => Ok(Self::Claimed),
             "in_progress" => Ok(Self::InProgress),

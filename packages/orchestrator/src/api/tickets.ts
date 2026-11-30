@@ -1,5 +1,6 @@
 import {
   CONDUCTOR_WORKFLOW_ID,
+  BACKLOG_COLUMN_ID,
   QUEUED_COLUMN_ID,
   ROUTINE_WORKFLOW_ID,
   canonicalRepo,
@@ -202,8 +203,13 @@ async function updateTicketTx(
 
     const before = await toDetail(tx, ticket, session);
     if (!before.editable) return { status: 'not_editable', detail: before };
-    // ADR-0039: the base is fixed once a session starts (B2 resolves it then).
-    if (patch.base !== undefined && before.column !== QUEUED_COLUMN_ID) {
+    // ADR-0039: the base is fixed once a session starts (B2 resolves it then); a Backlog ticket
+    // (06 §Backlog) hasn't started either.
+    if (
+      patch.base !== undefined &&
+      before.column !== QUEUED_COLUMN_ID &&
+      before.column !== BACKLOG_COLUMN_ID
+    ) {
       return { status: 'not_editable', detail: before };
     }
     if (patch.base != null) {
@@ -415,6 +421,8 @@ async function insertNewTicket(
       kind,
       size: body.size,
       base: body.base ?? null,
+      // 06 §Backlog: a backlog ticket is never claimed until a person moves it to the queue.
+      status: body.backlog ? 'backlog' : 'ready',
     }))!;
     // 06 §Attachments: linked before the commit, so no claim sees the ticket without its files.
     await linkAttachments(tx, scope.account_id, row.id, body.attachment_ids ?? []);
@@ -481,6 +489,8 @@ export interface NewTicket {
   /** ADR-0032: the schedule run it comes from; both or neither. */
   schedule_id?: string | null;
   scheduled_for?: Date | null;
+  /** 06 §Backlog: where it starts; absent ≡ `ready` (Queued). */
+  status?: 'ready' | 'backlog';
 }
 
 /**
@@ -490,8 +500,8 @@ export interface NewTicket {
 export async function insertTicketRow(tx: Queryable, t: NewTicket): Promise<TicketRow | null> {
   const res = await tx.query<TicketRow>(
     'INSERT INTO ticket (external_ref, repo, title, body, workflow_id, required_tags, ' +
-      'repo_allow_machines, priority, kind, account_id, schedule_id, scheduled_for, size, base) ' +
-      'VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ' +
+      'repo_allow_machines, priority, kind, account_id, schedule_id, scheduled_for, size, base, ' +
+      'status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ' +
       'ON CONFLICT (schedule_id, scheduled_for) WHERE schedule_id IS NOT NULL DO NOTHING ' +
       'RETURNING *',
     [
@@ -509,6 +519,7 @@ export async function insertTicketRow(tx: Queryable, t: NewTicket): Promise<Tick
       t.scheduled_for ?? null,
       t.size ?? null,
       t.base == null ? null : JSON.stringify(t.base),
+      t.status ?? 'ready',
     ],
   );
   return res.rows[0] ?? null;

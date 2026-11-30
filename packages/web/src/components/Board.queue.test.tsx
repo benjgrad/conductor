@@ -188,6 +188,31 @@ describe('Queued column order (06 §Queue order)', () => {
   });
 });
 
+describe('Backlog column (06 §Backlog)', () => {
+  it('comes first, left of Queued, and its cards have no reorder handle', () => {
+    const { api } = fakeApi();
+    render(
+      <Board
+        board={board([card(1), card(2, { column: 'backlog', title: 'Later' })])}
+        selectedSessionId={null}
+        onSelect={() => {}}
+        api={api}
+      />,
+    );
+    const ids = [...document.querySelectorAll('[data-column]')].map((e) =>
+      e.getAttribute('data-column'),
+    );
+    expect(ids.slice(0, 2)).toEqual(['backlog', 'queued']);
+    expect(
+      [...document.querySelectorAll('[data-column="backlog"] .card-title')].map(
+        (e) => e.textContent,
+      ),
+    ).toEqual(['Later']);
+    expect(screen.getAllByRole('button', { name: /^Reorder: / })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Reorder: Later' })).toBeNull();
+  });
+});
+
 describe('withQueueOrder', () => {
   it('reorders the waiting cards and leaves a claimed one in its slot', () => {
     const [a, b] = three();

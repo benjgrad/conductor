@@ -836,8 +836,8 @@ function pausedRefusal(e: EngineEvent): ApplyIgnoreReason | null {
     case 'spend.reported':
     case 'agent.claude_session_id':
     case 'human.requirements':
-    // The pause detached the agent process: its exit is a command_id_mismatch.
     case 'agent.exited':
+      // (The pause detached the agent process: its exit is a command_id_mismatch.)
       return null;
     case 'command.refused':
       return e.command_kind === 'kill' ? 'kill_refused' : 'wrong_status';

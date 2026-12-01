@@ -51,6 +51,19 @@ describe('ProposeChangeInputSchema', () => {
     ).toBe(false);
   });
 
+  it('takes a workflow patch instead of a definition, never both or neither', () => {
+    const base = { kind: 'workflow', workflow_id: 'conductor', base_version: 4 };
+    const patch = [{ op: 'replace', path: '/budget/minutes', value: 480 }];
+    const parse = (change: object) => ProposeChangeInputSchema.safeParse({ ...META, change });
+    expect(parse({ ...base, patch }).success).toBe(true);
+    const both = parse({ ...base, patch, definition: {} });
+    expect(both.success).toBe(false);
+    expect(both.error?.issues[0]?.path).toEqual(['change', 'patch']);
+    expect(parse(base).success).toBe(false);
+    expect(parse({ ...base, patch: [] }).success).toBe(false);
+    expect(parse({ ...base, patch: [{ op: 'frobnicate', path: '/a' }] }).success).toBe(false);
+  });
+
   it('needs evidence and caps it at 8', () => {
     const bad = (evidence: unknown[]) =>
       ProposeChangeInputSchema.safeParse({ ...META, evidence, change: REPO_CHANGE }).success;

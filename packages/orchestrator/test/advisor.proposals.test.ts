@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import {
   CONDUCTOR_V4_DEF,
+  diffWorkflow,
+  stableJson,
+  WorkflowDefinitionSchema,
   OPEN_PROPOSALS_MAX,
   transitionsOf,
   type ProposeChangeInput,
@@ -11,6 +15,7 @@ import {
   createProposal,
   getProposal,
   listProposals,
+  proposalBodies,
   rejectProposal,
   reviewProposal,
   type ProposalActor,
@@ -485,5 +490,144 @@ describe('change proposals (ADR-0033 P3)', () => {
     const notApplied = await propose(a, repoChange(repo, 'other'));
     const wrong = await reviewProposal(db.pool, a.accountId, notApplied.id, now);
     expect(wrong.ok ? 'ok' : wrong.code).toBe('wrong_state');
+  });
+
+  describe('workflow patches (JSON Patch, RFC 6902)', () => {
+    // The shipped v7 has what get_workflow's outline never showed: the `notify` policy, the
+    // `instructions` (incl. the `resync_main` preset) and the prompts. A patch must keep them.
+    const V7 = JSON.parse(
+      readFileSync(
+        new URL('../../../docs/design/workflows/conductor.v7.json', import.meta.url),
+        'utf8',
+      ),
+    ) as Record<string, unknown>;
+    const TICKET_PATCH = [
+      { op: 'add', path: '/states/implementing/timeout', value: '4h' },
+      { op: 'replace', path: '/budget/minutes', value: 480 },
+    ];
+    let acc: ProposalActor;
+    const store = async (id: string, version: number) =>
+      db.pool.query(
+        'INSERT INTO workflow_definition (account_id, id, version, definition) ' +
+          'VALUES ($1, $2, $3, $4)',
+        [acc.accountId, id, version, JSON.stringify({ ...V7, id, version })],
+      );
+    const patchChange = (id: string, base: number, patch: unknown) => ({
+      ...META,
+      change: { kind: 'workflow', workflow_id: id, base_version: base, patch },
+    });
+    const rows = async () =>
+      (
+        await db.pool.query<{ n: number }>(
+          'SELECT count(*)::int AS n FROM change_proposal WHERE account_id = $1',
+          [acc.accountId],
+        )
+      ).rows[0]!.n;
+    const refused = async (input: unknown) => {
+      const before = await rows();
+      const res = await createProposal(db.pool, acc, input);
+      if (res.ok) throw new Error('expected a refusal');
+      expect(await rows()).toBe(before); // nothing stored
+      return res;
+    };
+
+    beforeAll(async () => {
+      acc = { accountId: await account('patches'), by: 'me@p', mayEditWorkflows: true };
+      await store('wf_patch', 1);
+    });
+
+    it('changes exactly the patched paths; apply keeps notify, instructions and prompts', async () => {
+      expect(V7.notify).toBeDefined();
+      expect(Object.keys(V7.instructions as object)).toContain('resync_main');
+      const implementing = (V7.states as Record<string, { timeout?: string; prompt?: string }>)
+        .implementing!;
+      expect(implementing.timeout).toBeUndefined(); // so the patch uses `add`
+      expect(implementing.prompt).toBeTruthy();
+
+      const p = await propose(acc, patchChange('wf_patch', 1, TICKET_PATCH));
+      expect(p.base_version).toBe(1);
+      expect(p.diff.changes).toEqual([
+        { op: 'change', path: 'budget.minutes', before: 240, after: 480 },
+        { op: 'add', path: 'states.implementing.timeout', after: '4h' },
+      ]);
+      // The stored proposal is an ordinary whole-definition one (the board's diff reads it).
+      const stored = await db.pool.query<{ payload: Record<string, unknown> }>(
+        'SELECT payload FROM change_proposal WHERE id = $1',
+        [p.id],
+      );
+      expect(Object.keys(stored.rows[0]!.payload).sort()).toEqual([
+        'base_version',
+        'definition',
+        'kind',
+        'workflow_id',
+      ]);
+      const bodies = await proposalBodies(db.pool, acc.accountId, p.id);
+      expect(diffWorkflow(bodies.base_definition, bodies.proposed_definition)).toEqual(
+        p.diff.changes,
+      );
+
+      const done = await applyProposal(db.pool, acc, p.id);
+      expect(done.ok && done.value).toMatchObject({ status: 'applied', applied_version: 2 });
+      const v = await db.pool.query<{ definition: unknown; version: number }>(
+        "SELECT version, definition FROM workflow_definition WHERE account_id = $1 AND id = 'wf_patch' ORDER BY version",
+        [acc.accountId],
+      );
+      const [v1, v2] = v.rows.map((r) => WorkflowDefinitionSchema.parse(r.definition));
+      const expected = structuredClone(v1!) as unknown as {
+        version: number;
+        budget: { minutes: number };
+        states: { implementing: Record<string, unknown> };
+      };
+      expected.version = 2;
+      expected.budget.minutes = 480;
+      expected.states.implementing.timeout = '4h';
+      expect(stableJson(v2)).toBe(stableJson(expected));
+      for (const field of ['notify', 'instructions', 'columns', 'start'] as const) {
+        expect(stableJson(v2![field])).toBe(stableJson(v1![field]));
+      }
+    });
+
+    it('refuses a missing path with the op, the path and why', async () => {
+      await store('wf_missing', 1);
+      const res = await refused(
+        patchChange('wf_missing', 1, [
+          { op: 'replace', path: '/states/nope/timeout', value: '4h' },
+        ]),
+      );
+      expect(res.code).toBe('invalid_input');
+      expect(res.message).toMatch(/patch op 0 \(replace\) failed: .*\/states\/nope does not exist/);
+      expect(res.details?.[0]?.path).toBe('/states/nope/timeout');
+    });
+
+    it('refuses a patch that makes the definition invalid, with the validator paths', async () => {
+      await store('wf_invalid', 1);
+      const res = await refused(patchChange('wf_invalid', 1, [{ op: 'remove', path: '/notify' }]));
+      expect(res.code).toBe('invalid_workflow');
+      expect(res.details?.some((d) => /notify/.test(d.message))).toBe(true);
+    });
+
+    it('refuses an outdated base_version as a conflict naming the latest', async () => {
+      await store('wf_stale', 1);
+      await store('wf_stale', 2);
+      const res = await refused(patchChange('wf_stale', 1, TICKET_PATCH));
+      expect([res.code, res.latest]).toEqual(['conflict', 2]);
+    });
+
+    it('refuses an unknown workflow, the server-owned id and version, and a patch that changes nothing', async () => {
+      await store('wf_owned', 1);
+      expect((await refused(patchChange('wf_nope', 1, TICKET_PATCH))).code).toBe('not_found');
+      for (const path of ['/id', '/version', '']) {
+        const res = await refused(patchChange('wf_owned', 1, [{ op: 'replace', path, value: 1 }]));
+        expect(res.code).toBe('invalid_input');
+      }
+      const same = await refused(
+        patchChange('wf_owned', 1, [{ op: 'replace', path: '/budget/minutes', value: 240 }]),
+      );
+      expect(same.code).toBe('no_change');
+      const malformed = await refused(
+        patchChange('wf_owned', 1, [{ op: 'frobnicate', path: '/a' }]),
+      );
+      expect(malformed.code).toBe('invalid_input');
+    });
   });
 });

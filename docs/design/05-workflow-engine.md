@@ -237,6 +237,25 @@ The orchestrator sends `machine.lost {machine_id, reason}` when a session's mach
 
 **Routing needs ([ADR-0013](../adr/0013-machine-enrollment-inventory-routing.md) §Routing).** `requiredCapabilities(def, kind)` (`workflow/capabilities.ts`) is the sorted union of: `claude` for any agent state or reviewer; for every transition whose `kinds` match (null = both), each `requires.actions` entry and each **enabled** condition mapped through the registry (`open_pr` and the `pr_*` conditions → `cli:gh:authed`; `azure_pipeline_succeeded` → `cli:az:authed`; `jira_fields_set` / `update_jira` → `cli:jira:authed`, a placeholder until [U-065](../tracking/UNKNOWNS.md); `slack_message` → `mcp:slack`); and each state's ADR-0010 `entry` actions. There is no reachability analysis, and connector states add nothing until M5.
 
+### Pause and resume ([ADR-0048](../adr/0048-pause-tickets.md))
+`operator.pause {reason?}` works in any non-terminal status except `paused`. Steps, in order:
+1. A running gate step ends (`leaveStep`, back in its source state). Its progress is lost, and the agent re-reports after the resume.
+2. A session kill stops whatever runs: the agent (a parked live process too), a command, a connector, or a step's process.
+3. The wall time is banked.
+4. The state deadline, the watch and an armed default answer are cleared.
+5. `context.__paused` records the state, the prior status, the machine and the reason.
+6. A queued session's ticket leaves `ready`.
+7. The status becomes `paused`.
+
+The open input_request and the pending answer are kept. While paused, apply refuses everything but `operator.resume`, `operator.cancel` and the bookkeeping events (`spend.reported`, `agent.claude_session_id`, `agent.exited`, `human.requirements`); timers are `stale_timer`. A revoke of its machine parks it as in (A) above, and other `machine.lost` reasons are ignored.
+
+`operator.resume` returns the session to its state:
+- **Agent, command or connector state.** The session is requeued (`machine_id` null, ticket `ready`). An agent gets `RESUME_TEXT` as its pending answer, after any answer it never ran on. The mark (`resumed: true`) pins the claim to the paused machine until the next `session.started`, as the lost-machine mark does.
+- **Human state.** Back to `needs_input`, with the same open question. If the pause ended a gate step leaving the human state, the state is entered again with a new question.
+- **Event state.** Back to `waiting_external`.
+
+In both the human and event cases, the deadline and watch are re-armed.
+
 ### Follow-up tickets ([ADR-0034](../adr/0034-agent-proposed-follow-up-tickets.md))
 An agent may add optional `proposed_tickets: [{title, repo, why}]` to its `complete_state` result; a person approves or dismisses each one ([06 §Proposed tickets](06-human-input.md#proposed-tickets)). The engine does nothing special with the key: it is stored in `context.<state>` like any extra key and read back by `proposalsOfContext`. An agent state's optional `follow_ups: {enabled, max (1..10, default 3), guidance?}` (`FollowUpsSchema`, agent states only) sets how its agent is asked:
 - **unset**: the built-in `plan_template` / `implement_template` instructions carry a one-line hint (`PROPOSALS_HINT`), other prompts nothing; up to 3 are read per state;

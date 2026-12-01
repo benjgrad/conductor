@@ -286,6 +286,23 @@ The manual escape hatch for an agent whose Claude conversation is broken in any 
 - **apply.** (1) A live parked process (`agent_process_live`, e.g. after `ask_user`) is ended: `kill {target_command_id: agent_command_id}`, then `agent_command_id = null`, `agent_process_live = false`. (2) `claude_session_id = null`; when it was set, a `conversation_reset {claude_session_id: <old>, reason: 'user_requested'}` effect. (3) `return_to` is entered as `input.provided` would (never `send_input`), with `pending_answer = {input_request_id, answer: text}` and `skipEntry` (the session was already in that state). `state_entered` records `{transition: 'fresh_conversation' (FRESH_CONVERSATION_MOVE, not a workflow transition), reason: text, actor: 'human'}`. With no id to resume, the `start_session` has `resume_claude_session_id: null` and the state's full rendered prompt with the text as "Answer from a human" ([Pending answer](#pending-answer)); the daemon pre-assigns a new id. (4) No machine (`machine_id` null), or leaving a [lost-machine](#machines-protocol-v2) park (the pin is kept, as for "Continue"): `enter` requeues, keeping the pending answer, and the `session.assigned` re-emit starts fresh with it. `state_visits[return_to]` increments (as every `enter` does); retry counters, context, the branch and the worktree are untouched.
 - **Wrapper**: answers the open input_request and bumps the fencing token ([EngineService wrapper](#engineservice-wrapper)).
 
+## Pause and resume (ADR-0048)
+
+- **Routes.**
+  - `POST /api/tickets/:id/pause` `PauseTicketRequest {reason?}` (≤ 500 chars) and `POST /api/tickets/:id/resume` → 202 `OkResponse`.
+  - Both return 404 for an unknown ticket or another account's, and 400 for a bad body.
+  - Pause returns 409 for a finished, already paused or backlog ticket. Resume returns 409 for a ticket that is neither paused nor in the backlog.
+  - MCP `pause_ticket {ticket, reason?}` and `resume_ticket {ticket}` share `api/ticket-lifecycle.ts`.
+  - A ticket with a session goes through the engine: `operator.pause {reason?}` and `operator.resume`, `actor` in the event row.
+  - A session-less ticket flips like 06 §Backlog: pause is `ready` → `backlog` with event `operator.backlog`, and resume is `backlog` → `ready` with `operator.enqueue`. The payload carries `via: 'pause'` or `via: 'resume'`.
+- **apply.** As [05 §Pause and resume](05-workflow-engine.md#pause-and-resume-adr-0048).
+  - The kill is a session kill (`kill {reason: 'ticket paused'}`, no target) whenever the session has a machine and was `assigned` / `running`, had a live process, or was in a gate step.
+  - `context.__paused` is `PausedMark {state, status, machine_id, at, reason, resumed, step}`.
+  - It is cleared on resume into a human or event state, on the next matching `session.started`, at `session.assigned` with no `start_session`, on a revoke park, and when the session becomes terminal.
+- **Wrapper.** An applied pause bumps the fencing token ([EngineService wrapper](#engineservice-wrapper)). Late events of the killed process are `stale_fencing_token`, and the heartbeat backstop kills anything still running.
+- **Slots and the claim.** `paused` is not in `SLOT_STATUSES`, so a paused session frees its machine's slot. The claim never takes its ticket, because the session is live and not `queued`. A queued session whose `__paused.resumed` is `true` is offered only to `__paused.machine_id`, like the `__machine_lost` pin.
+- **Card.** The card stays in its column with a `paused` badge (`placeCard`). MCP `waiting_on` is `nobody`, with the status line "Paused: nothing runs and it holds no machine. resume_ticket sends it back to work."
+
 ## Default answers (ADR-0041)
 
 [ADR-0041](../adr/0041-question-default-on-timeout.md); engine semantics in [05 §Default answers](05-workflow-engine.md#default-answers-adr-0041).

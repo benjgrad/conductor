@@ -134,7 +134,7 @@ At 900 px and up, the same `CreateTicketForm` dialog is a centred modal (at most
 
 At every width, closing with unsaved input (a title, a description that differs from the untouched template, or attachments) asks first. "Discard this ticket?" replaces Create ticket in the footer, with **Discard** and **Keep editing**, and Escape there means Keep editing. It is inline, like the workflow editor's discard prompt: no browser dialogs. Repo, Priority and Kind alone don't count as unsaved input.
 
-**Put in backlog** ([06 §Backlog](06-human-input.md#backlog)) is a checkbox under the attachments, off by default and reset after each create; checked, the form sends `backlog: true` and the ticket starts in the Backlog column. A session-less ticket's panel has **Move to backlog** (in Queued) or **Move to queue** (in the Backlog, with "In the backlog: no agent picks it up until you move it to the queue."), next to Cancel ticket….
+**Put in backlog** ([06 §Backlog](06-human-input.md#backlog)) is a checkbox under the attachments, off by default and reset after each create; checked, the form sends `backlog: true` and the ticket starts in the Backlog column. A session-less ticket's panel has **Move to backlog** (in Queued) or **Move to queue** (in the Backlog, with "In the backlog: no agent picks it up until you move it to the queue."), next to Cancel ticket…. A started ticket's session panel has **Pause** (or, while paused, **Resume** with "Paused: nothing runs and it holds no machine until you resume it.") in its Actions, before Cancel session; a paused card keeps its column and shows a muted *paused* badge ([ADR-0048](../adr/0048-pause-tickets.md)).
 
 ## Sheet (side panel)
 

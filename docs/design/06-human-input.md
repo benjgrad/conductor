@@ -202,6 +202,15 @@ The Backlog is where a ticket waits for a person, not for a machine: no agent pi
 - **Create form**: Work / Personal is a required choice (no default); the form always sends `kind`. Size is an optional select (none by default) sent as `size` only when picked; MCP `create_ticket` takes the same optional `size`. Only the planning prompt reads it: an `L` ticket is split via `proposed_tickets` unless its body says otherwise ([05 §Prompt render](05-workflow-engine.md#prompt-render)). It isn't editable after creation yet. **Base** (ADR-0039, B3) is a select: "Default for this kind (sprint)" (the workflow's `base_default` for the chosen kind; sends nothing), each of the workflow's `bases` by name, and "Custom ref…" (a Ref, and an optional PR into, required when the ref is a commit sha; checked with `TicketBaseSchema` before Create is enabled). It sends `base` only when one is chosen. Until B2 makes the feature available (`bases` in `AVAILABLE_WORKFLOW_FEATURES`) the select is disabled and says "Not available yet: tickets start from the repo's default branch." The server refuses a `base` the same way (400 at `base`). MCP `create_ticket` takes the same optional `base` (a name, or `{ref, pr_into?}`).
 - **Plan to approve** ([§Plan approval](#plan-approval)): a request opened by `plan_needs_approval` is labelled "Plan to approve" and, instead of the human transition buttons, offers **Approve plan** (posts the answer, below); the card's title and preview open the session panel. Without an answer option the card keeps the generic button.
 
+### Pausing ([ADR-0048](../adr/0048-pause-tickets.md))
+
+Any started ticket can be paused, in any column, to free its machine for more important work.
+- The session panel's **Actions** offer **Pause**. A paused card stays in its column with a *paused* badge, and its Actions say "Paused: nothing runs and it holds no machine until you resume it." and offer **Resume**.
+- Resume carries on where the ticket stopped. An agent resumes its conversation on the same machine. A question is still open.
+- A ticket no machine has started pauses into the Backlog (above).
+- AI clients use MCP `pause_ticket` / `resume_ticket`.
+- Details: [10 §Pause and resume](10-contracts.md#pause-and-resume-adr-0048).
+
 ### In-tab notifications (UX-14)
 While any conductor tab is open, the page tells Ben when an agent needs input (`packages/web/src/notify/`):
 - The document title reads `(N) Conductor` and the favicon gets a dot while N cards wait on a person: an open `input_request` or a pending tool permission (`sub_status: needs_permission`, UXR-32, [11 §Waiting on you](11-web-ui.md#waiting-on-you-uxr-32)). Both clear at zero.

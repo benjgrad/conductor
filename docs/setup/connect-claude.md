@@ -37,6 +37,8 @@ Connectors added on claude.ai also show up in Claude Desktop for the same Claude
 | `wait_for_updates` | Wait (up to 50 s) until a ticket changes or asks something, then say what changed; call it again to keep listening |
 | `reopen_ticket` | Send a done, failed or cancelled ticket back to its agent with new instructions (a ticket cancelled while queued goes back to the queue) |
 | `cancel_ticket` | Stop the agent and cancel the ticket, or take a queued ticket off the queue |
+| `pause_ticket` | Pause a ticket in any column to free its machine for more important work: its agent or checks stop (a queued ticket no machine has started goes to the Backlog) |
+| `resume_ticket` | Resume a paused ticket where it stopped (its agent carries on its conversation on the same machine), or queue a backlog one |
 | `list_repo_checks` | The repos that have their own pre-PR checks |
 | `get_repo_checks` | What runs before a repo's PR opens: its own checks, or the workflow's |
 | `set_repo_checks` | Give a repo its own checks (e.g. `cd m-one && npm ci && npm run build`); they replace the workflow's build and test for that repo |

@@ -505,8 +505,9 @@ describe('/mcp', () => {
     // stays small. ADR-0033 raised the budget from 18 KB to 20 KB for the advisor tools, and its
     // P3 amendment to 22 KB for the change-proposal tools, and ADR-0034 to 23 KB for
     // decide_proposed_ticket, and R17 (Ben, 2026-11-11) to 24 KB for simulate_workflow, and
-    // ADR-0047 to 25 KB for list_memories / delete_memory.
-    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(25 * 1024);
+    // ADR-0047 to 25 KB for list_memories / delete_memory, and ADR-0033's workflow-patch
+    // amendment (Ben, 2026-12-01) to 26 KB for propose_change `patch` and get_workflow `full`.
+    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(26 * 1024);
 
     const created = await call(a.access, 'create_ticket', {
       title: 'From MCP',

@@ -198,3 +198,90 @@ export async function moveTicket(
   }
   return res;
 }
+
+export type PauseTicketResult = CancelTicketResult;
+
+/** Statuses of a latest session that has finished: nothing to pause or resume. */
+const FINISHED: ReadonlySet<string> = new Set(['done', 'failed', 'lost']);
+
+/**
+ * ADR-0048: pause the ticket (POST /api/tickets/:id/pause, MCP pause_ticket). A ticket with a live
+ * session goes through the engine (`operator.pause`: the session → `paused`, nothing runs, no
+ * machine slot); a session-less queued one goes to the Backlog (no machine claims it). A backlog
+ * ticket is already out of the way, and a finished one has nothing to pause: 409.
+ */
+export async function pauseTicket(
+  deps: { db: Db; engine: EngineService },
+  accountId: string,
+  ticketId: string,
+  reason: string | undefined,
+  actor: string,
+): Promise<PauseTicketResult> {
+  const { db, engine } = deps;
+  if (!(await inAccount(db, ticketId, accountId))) return { status: 'not_found' };
+  const viaEngine = async (sessionId: string, status: string): Promise<PauseTicketResult> => {
+    if (FINISHED.has(status)) {
+      return { status: 'conflict', reason: `the ticket is finished (${status}): nothing to pause` };
+    }
+    if (status === 'paused') return { status: 'conflict', reason: 'the ticket is already paused' };
+    const event: EngineEvent = {
+      type: 'operator.pause',
+      ...(reason !== undefined ? { reason } : {}),
+    };
+    const result = await engine.applyEvent(sessionId, event, { actor });
+    if (result.status === 'applied') return { status: 'applied', events: [] };
+    return { status: 'engine', result };
+  };
+  const peek = await latestSession(db, ticketId);
+  if (peek) return viaEngine(peek.id, peek.status);
+  const res = await flipSessionless(db, ticketId, ['ready'], 'backlog', 'operator.backlog', {
+    ...(reason !== undefined ? { reason } : {}),
+    actor,
+    via: 'pause',
+  });
+  if (res.status === 'has_session') {
+    const s = await latestSession(db, ticketId);
+    return viaEngine(res.sessionId, s?.status ?? 'queued');
+  }
+  if (res.status === 'conflict' && res.reason.startsWith('the ticket is backlog')) {
+    return { status: 'conflict', reason: 'the ticket is already in the backlog: nothing runs' };
+  }
+  return res;
+}
+
+/**
+ * ADR-0048: resume the ticket (POST /api/tickets/:id/resume, MCP resume_ticket). A paused session
+ * goes back where it stopped (`operator.resume`); a session-less backlog ticket goes to the queue.
+ * Anything else: 409.
+ */
+export async function resumeTicket(
+  deps: { db: Db; engine: EngineService },
+  accountId: string,
+  ticketId: string,
+  actor: string,
+): Promise<PauseTicketResult> {
+  const { db, engine } = deps;
+  if (!(await inAccount(db, ticketId, accountId))) return { status: 'not_found' };
+  const viaEngine = async (sessionId: string, status: string): Promise<PauseTicketResult> => {
+    if (status !== 'paused') {
+      return { status: 'conflict', reason: `the ticket is not paused (its session is ${status})` };
+    }
+    const result = await engine.applyEvent(sessionId, { type: 'operator.resume' }, { actor });
+    if (result.status === 'applied') return { status: 'applied', events: [] };
+    return { status: 'engine', result };
+  };
+  const peek = await latestSession(db, ticketId);
+  if (peek) return viaEngine(peek.id, peek.status);
+  const res = await flipSessionless(db, ticketId, ['backlog'], 'ready', 'operator.enqueue', {
+    actor,
+    via: 'resume',
+  });
+  if (res.status === 'has_session') {
+    const s = await latestSession(db, ticketId);
+    return viaEngine(res.sessionId, s?.status ?? 'queued');
+  }
+  if (res.status === 'conflict') {
+    return { status: 'conflict', reason: 'the ticket is not paused or in the backlog' };
+  }
+  return res;
+}

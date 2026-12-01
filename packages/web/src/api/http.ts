@@ -63,6 +63,7 @@ import {
   type CreateTicketRequest,
   type UpdateTicketRequest,
   type CancelTicketRequest,
+  type PauseTicketRequest,
   type ReopenTicketRequest,
   type LoginRequest,
   type OutputChunk,
@@ -371,6 +372,12 @@ export function createHttpApi(opts: HttpApiOptions = {}): ApiClient {
 
     moveToQueue: (ticketId: string) =>
       request(OkResponseSchema, 'POST', API_PATHS.ticketEnqueue(encodeURIComponent(ticketId)), {}),
+
+    pauseTicket: (ticketId: string, req: PauseTicketRequest = {}) =>
+      request(OkResponseSchema, 'POST', API_PATHS.ticketPause(encodeURIComponent(ticketId)), req),
+
+    resumeTicket: (ticketId: string) =>
+      request(OkResponseSchema, 'POST', API_PATHS.ticketResume(encodeURIComponent(ticketId)), {}),
 
     uploadAttachment: async (file: File) => {
       const res = await doFetch(base + API_PATHS.attachments, {

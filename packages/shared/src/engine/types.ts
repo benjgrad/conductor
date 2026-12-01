@@ -644,6 +644,24 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
    */
   z.object({ type: z.literal('operator.cancel'), reason: z.string().optional() }),
   /**
+   * U: ADR-0048 pause (POST /api/tickets/:id/pause, MCP pause_ticket). Accepted in any
+   * non-terminal status but `paused`. Ends a gate step (`leaveStep`, killed), kills what runs on the
+   * machine (the agent process, a command, a connector, a parked live process), banks the wall time,
+   * clears the state deadline, the watch and an armed default, records `context.__paused`
+   * (PausedMark) and → `paused`. The open input_request of a human state stays open. A queued
+   * session's ticket → `in_progress` (the claim never takes it).
+   */
+  z.object({ type: z.literal('operator.pause'), reason: z.string().max(500).optional() }),
+  /**
+   * U: ADR-0048 resume (POST /api/tickets/:id/resume, MCP resume_ticket). Only while `paused`.
+   * Back where it was paused: an agent / command / connector state (or none yet) is requeued
+   * (machine_id null, ticket `ready`), an agent with a resume message as its pending answer, and
+   * the mark (`resumed: true`) pins the claim to the machine it was paused on until the agent runs
+   * again; a human state → `needs_input` (its request untouched), an event state →
+   * `waiting_external`, each with its deadline and watch re-armed.
+   */
+  z.object({ type: z.literal('operator.resume') }),
+  /**
    * U/O: re-run the gate whose setup failed on conductor's check config (a `check_config` request,
    * `context.__check_config`). Sent by the board's "Retry checks" and by the orchestrator after the
    * repo's checks change. Accepted only while the session still waits in that very visit of the
@@ -1225,6 +1243,30 @@ export const MachineLostMarkSchema = z.object({
   at: IsoDateTimeSchema,
 });
 export type MachineLostMark = z.infer<typeof MachineLostMarkSchema>;
+
+/**
+ * ADR-0048: `session.context` key of the pause mark (no migration). Set by `operator.pause`, read
+ * by `operator.resume`. After a resume into the queue it stays with `resumed: true` and the claim
+ * offers the session only to `machine_id` (its worktree and Claude transcript are there), like the
+ * lost-machine pin; cleared on the next `session.started` (or a claim with no start).
+ */
+export const PAUSED_CONTEXT_KEY = '__paused';
+
+export const PausedMarkSchema = z.object({
+  /** The workflow state the session was paused in (a gate step's `from`); null before the first. */
+  state: z.string().nullable(),
+  /** The status it was paused from. */
+  status: z.enum(['queued', 'assigned', 'running', 'needs_input', 'waiting_external']),
+  /** The machine it ran on (the resume pin); null when it had none. */
+  machine_id: z.string().min(1).nullable(),
+  at: IsoDateTimeSchema,
+  reason: z.string().nullable(),
+  /** True while the resumed session waits in the queue for `machine_id`. */
+  resumed: z.boolean(),
+  /** A gate step the pause ended (its kind), so the resume prompt can say so. */
+  step: z.enum(['entry', 'transition', 'move']).nullable(),
+});
+export type PausedMark = z.infer<typeof PausedMarkSchema>;
 
 /** `GateStep.conditions_note` while no machine could evaluate the conditions (U-058). */
 export const CONDITIONS_NO_MACHINE_NOTE = 'waiting for a machine to check conditions';

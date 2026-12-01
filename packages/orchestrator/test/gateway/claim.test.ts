@@ -15,7 +15,8 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 import { InMemoryBoardBus } from '../../src/contracts.js';
 import type { OutboxRow, SessionRow } from '../../src/db/types.js';
-import { moveTicket } from '../../src/api/ticket-lifecycle.js';
+import { moveTicket, pauseTicket, resumeTicket } from '../../src/api/ticket-lifecycle.js';
+import { createEngineService } from '../../src/engine/index.js';
 import { claimWork } from '../../src/gateway/claim.js';
 import { ingestInventory } from '../../src/gateway/inventory.js';
 import { RequiredCaps } from '../../src/gateway/routing.js';
@@ -328,6 +329,56 @@ describe('claimWork max_sessions: which sessions hold a slot', () => {
       sessionId,
     ]);
     expect((await claim(m)).status).toBe('claimed');
+  });
+
+  it('ADR-0048: pausing a running ticket frees its slot; resumed, only its machine takes it', async () => {
+    const scope = await newAccount(db.pool);
+    const real = createEngineService({ db: db.pool, boardBus: new InMemoryBoardBus() }).engine;
+    const realClaim = (id: string) => claimWork(db.pool, real, id, 1, { required, log: () => {} });
+    const m = await machine(scope, [repo('/src/slots', R)]);
+    const other = await machine(scope, [repo('/src/slots', R)]);
+    await db.pool.query(`UPDATE machine SET max_sessions = 1 WHERE id = $1`, [m]);
+    const first = await ticket(scope, R);
+    const c1 = await realClaim(m);
+    expect(c1).toMatchObject({ status: 'claimed', ticketId: first });
+    const sessionId = c1.status === 'claimed' ? c1.sessionId : '';
+    const second = await ticket(scope, R);
+    expect(await realClaim(m)).toEqual({ status: 'no_work', reason: 'max_sessions' });
+
+    const before = await db.pool.query<SessionRow>('SELECT * FROM session WHERE id = $1', [
+      sessionId,
+    ]);
+    const paused = await pauseTicket(
+      { db: db.pool, engine: real },
+      scope.account_id,
+      first,
+      'P0 first',
+      'ui',
+    );
+    expect(paused.status).toBe('applied');
+    const s = await db.pool.query<SessionRow>('SELECT * FROM session WHERE id = $1', [sessionId]);
+    expect(s.rows[0]).toMatchObject({ status: 'paused', machine_id: m });
+    expect(Number(s.rows[0]!.fencing_token)).toBeGreaterThan(Number(before.rows[0]!.fencing_token));
+    const kills = await db.pool.query<OutboxRow>(
+      "SELECT * FROM outbox WHERE session_id = $1 AND kind = 'kill'",
+      [sessionId],
+    );
+    expect(kills.rows).toHaveLength(1);
+
+    // The machine's slot is free: it takes the next ticket.
+    expect(await realClaim(m)).toMatchObject({ status: 'claimed', ticketId: second });
+
+    // Resumed: queued again, but pinned to `m` (its worktree and transcript are there).
+    expect(
+      (await resumeTicket({ db: db.pool, engine: real }, scope.account_id, first, 'ui')).status,
+    ).toBe('applied');
+    const t = await db.pool.query<{ status: string }>('SELECT status FROM ticket WHERE id = $1', [
+      first,
+    ]);
+    expect(t.rows[0]!.status).toBe('ready');
+    expect(await realClaim(other)).toEqual({ status: 'no_work', reason: 'no_ready_ticket' });
+    await db.pool.query(`UPDATE machine SET max_sessions = 2 WHERE id = $1`, [m]);
+    expect(await realClaim(m)).toMatchObject({ status: 'claimed', ticketId: first, sessionId });
   });
 
   it('a needs_input session still holds its slot', async () => {

@@ -38,6 +38,7 @@ export {
   type RenderPromptInput,
 } from './engine/apply.js';
 export * from './engine/review.js';
+export * from './engine/pause.js';
 export * from './engine/setup-failure.js';
 export * from './engine/notify.js';
 export * from './engine/watch.js';

@@ -329,6 +329,29 @@ describe('session panel tabs', () => {
   });
 });
 
+describe('ADR-0048: Pause / Resume', () => {
+  it('pauses a running ticket from its Actions and resumes it', async () => {
+    const { api, panel } = await setup('Add pagination to /orders');
+    fireEvent.click(panel.getByRole('tab', { name: 'Details' }));
+    const actions = () => within(panel.getByRole('region', { name: 'Actions' }));
+    fireEvent.click(await actions().findByRole('button', { name: 'Pause' }));
+    await actions().findByRole('button', { name: 'Resume' });
+    expect(actions().getByText(/Paused: nothing runs/)).toBeTruthy();
+    const card = () =>
+      api
+        .getBoard()
+        .then((b) =>
+          b.columns.flatMap((c) => c.cards).find((c) => c.session_id === SEED_IDS.running.session),
+        );
+    expect(await card()).toMatchObject({ status: 'paused', badges: ['paused'] });
+    // The board card stays in its column, badged.
+    await waitFor(() => expect(document.querySelector('.card .badge-paused')).not.toBeNull());
+    fireEvent.click(actions().getByRole('button', { name: 'Resume' }));
+    await actions().findByRole('button', { name: 'Pause' });
+    expect(await card()).toMatchObject({ status: 'running', badges: [] });
+  });
+});
+
 describe('composer', () => {
   it('Enter sends a message to a running agent; Shift+Enter does not', async () => {
     const { calls, panel } = await setup('Add pagination to /orders');

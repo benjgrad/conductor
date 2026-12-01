@@ -95,6 +95,13 @@ export function planMachineLost(s: SessionSnapshot, e: MachineLostEvent): Machin
   if (s.status === 'done' || s.status === 'failed' || s.status === 'lost') {
     return { type: 'ignore', reason: 'session_terminal' };
   }
+  // ADR-0048: a paused session runs nothing, so only a revoke of its own machine reaches it
+  // (Cancel only, as for any revoked machine); its pause mark goes with the park.
+  if (s.status === 'paused') {
+    if (e.reason === 'revoked' && s.machine_id === e.machine_id)
+      return { type: 'park', kill: false };
+    return { type: 'ignore', reason: 'wrong_status' };
+  }
   if (ON_MACHINE.has(s.status)) {
     if (s.machine_id !== e.machine_id) return { type: 'ignore', reason: 'machine_mismatch' };
     return { type: 'park', kill: e.reason !== 'revoked' };

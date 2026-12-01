@@ -83,7 +83,13 @@ import {
   type ScheduleFailure,
 } from '../schedules/store.js';
 import { approveProposal, dismissProposal } from '../api/proposals.js';
-import { cancelTicket, moveTicket, reopenTicket } from '../api/ticket-lifecycle.js';
+import {
+  cancelTicket,
+  moveTicket,
+  pauseTicket,
+  reopenTicket,
+  resumeTicket,
+} from '../api/ticket-lifecycle.js';
 import { deleteMemory, listMemories, memoryDto } from '../engine/memories.js';
 import { conductorDefaultAvailable, newestShippedConductor } from '../engine/seed.js';
 import { maxBoardEventId } from '../stream/board.js';
@@ -1271,6 +1277,66 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
       }
     },
   );
+
+  // ADR-0048: as POST /api/tickets/:id/pause and /resume (api/ticket-lifecycle.ts).
+  register(
+    'pause_ticket',
+    {
+      title: 'Pause a ticket',
+      description:
+        'Pause a ticket in any column to free its machine: its agent stops (an unstarted one ' +
+        'goes to the Backlog). resume_ticket undoes it.',
+      inputSchema: { ticket: z.string().max(64), reason: z.string().max(500).optional() },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ ticket, reason }) => {
+      const t = await resolveTicket(db, accountId, ticket);
+      if ('error' in t) return t.error;
+      return lifecycleResult(
+        ticket,
+        'operator.pause',
+        await pauseTicket({ db, engine }, accountId, t.id, reason, UI_ACTOR),
+      );
+    },
+  );
+
+  register(
+    'resume_ticket',
+    {
+      title: 'Resume a ticket',
+      description: 'Resume a paused ticket where it stopped, or queue a backlog one.',
+      inputSchema: { ticket: z.string().max(64) },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ ticket }) => {
+      const t = await resolveTicket(db, accountId, ticket);
+      if ('error' in t) return t.error;
+      return lifecycleResult(
+        ticket,
+        'operator.resume',
+        await resumeTicket({ db, engine }, accountId, t.id, UI_ACTOR),
+      );
+    },
+  );
+
+  /** A pause / resume result as the tool's answer. */
+  function lifecycleResult(
+    ticket: string,
+    op: string,
+    res: Awaited<ReturnType<typeof pauseTicket>>,
+  ) {
+    switch (res.status) {
+      case 'not_found':
+        return fail('not_found', `No ticket ${ticket}.`);
+      case 'conflict':
+        return fail('conflict', res.reason);
+      case 'engine':
+        return fail(httpForApplyResult('cancel', res.result).code, `${op}: ${res.result.reason}`);
+      case 'applied':
+        for (const ev of res.events) deps.boardBus.publish(ev);
+        return ok({ ok: true });
+    }
+  }
 
   register(
     'move_ticket',

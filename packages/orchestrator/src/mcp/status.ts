@@ -50,7 +50,8 @@ export function waitingOn(
   }
   const status = card.status;
   if (status === null) return 'machine';
-  if (status === 'done' || status === 'failed') return 'nobody';
+  // ADR-0048: paused waits on nobody in particular: resume_ticket (or the board) sends it back.
+  if (status === 'done' || status === 'failed' || status === 'paused') return 'nobody';
   if (card.permission) return 'you_on_board';
   const transitions = card.human_transitions;
   if (card.input_request !== null || transitions.length > 0) {
@@ -162,6 +163,9 @@ export function statusLine({
     case 'nobody':
       if (ticketStatus === 'cancelled') {
         return 'Cancelled: nothing runs. reopen_ticket sends it back to the agent.';
+      }
+      if (card.status === 'paused') {
+        return 'Paused: nothing runs and it holds no machine. resume_ticket sends it back to work.';
       }
       if (ticketStatus === 'backlog') {
         return 'In the backlog: no agent picks it up until move_ticket sends it to the queue.';

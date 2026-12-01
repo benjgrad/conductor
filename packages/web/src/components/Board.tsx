@@ -919,7 +919,7 @@ function Card({
           {card.watching.note && <> ({card.watching.note})</>}
         </span>
       )}
-      {(['failed', 'lost', 'cancelled'] as const).map(
+      {(['paused', 'failed', 'lost', 'cancelled'] as const).map(
         (b) =>
           card.badges.includes(b) && (
             <span key={b} className={`badge badge-${b}`}>

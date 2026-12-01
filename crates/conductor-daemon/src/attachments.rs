@@ -314,6 +314,7 @@ pub fn message_block(delivered: &[Delivered]) -> Option<String> {
     ))
 }
 
+pub mod memory;
 pub mod pages;
 pub mod upload;
 

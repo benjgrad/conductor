@@ -1,6 +1,6 @@
 {
   "function": "resolveToolPolicy",
-  "description": "resolveToolPolicy(tools) → {builtin, allow, deny} or error {unknown} (workflow/tools.ts)",
+  "description": "resolveToolPolicy(tools) \u2192 {builtin, allow, deny} or error {unknown} (workflow/tools.ts)",
   "cases": [
     {
       "input": [],
@@ -918,6 +918,27 @@
       "error": {
         "unknown": [
           ""
+        ]
+      }
+    },
+    {
+      "input": [
+        "read",
+        "memory"
+      ],
+      "expected": {
+        "builtin": [
+          "Read",
+          "Glob",
+          "Grep"
+        ],
+        "allow": [
+          "Read(./**)",
+          "Glob(./**)",
+          "Grep(./**)"
+        ],
+        "deny": [
+          "Bash(git push:*)"
         ]
       }
     }

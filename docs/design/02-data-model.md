@@ -572,6 +572,21 @@ The bytes of one `attachment` (`attachment_id` pk, FK CASCADE; `account_id` fk a
 | created_at | timestamptz | |
 | expires_at | timestamptz | indexed (the sweep) |
 
+### user_memory
+
+[ADR-0047](../adr/0047-user-level-agent-memories.md), [10 §Memories](10-contracts.md#memories). Migration `1764500000000_user-memory`. One user-level memory an agent saved with `save_memory` (a state with the `memory` tool alias). Every later agent `start_session` of the account carries the account's memories in its prompt. Accounts are personal (U-051), so the account is the ticket owner's user; if accounts gain members, scope this by the ticket creator's user instead. At most 100 per account (`MEMORIES_PER_ACCOUNT_MAX`, checked by the route under a lock on the account row).
+
+| column | type | notes |
+|---|---|---|
+| id | uuid pk | |
+| account_id | uuid fk account | CASCADE; `(account_id, updated_at desc)` indexed |
+| name | text | a slug, 1–64 (CHECK); unique with `account_id` (the same name again replaces it) |
+| description | text | 1–200 (CHECK) |
+| body | text | 1–8192 bytes of UTF-8 (CHECK) |
+| source_ticket_id | uuid null | the ticket whose agent saved it; no FK (it outlives the ticket) |
+| created_by | text null | `agent:<ticket id, 8 chars>` |
+| created_at, updated_at | timestamptz | `updated_at` orders the prompt section |
+
 ### self_check_run
 
 R4, 05 §[Self-checks](05-workflow-engine.md#self-checks-run_gate-r4). Migration `1764100000003_self-check-run`. One agent `run_gate` that reached the orchestrator: inserted when the daemon asks for the checks, finished when it reports the outcome. Read only by process metrics (`self_checks`); the engine never sees it.

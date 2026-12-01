@@ -33,6 +33,7 @@ import {
   REQUIREMENT_TEXT_MAX,
   requirementsOfContext,
   requirementsProgress,
+  UuidSchema,
 } from '@conductor/shared';
 import { afterRepoChecksChangedSafe } from '../api/check-config.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -83,6 +84,7 @@ import {
 } from '../schedules/store.js';
 import { approveProposal, dismissProposal } from '../api/proposals.js';
 import { cancelTicket, moveTicket, reopenTicket } from '../api/ticket-lifecycle.js';
+import { deleteMemory, listMemories, memoryDto } from '../engine/memories.js';
 import { conductorDefaultAvailable, newestShippedConductor } from '../engine/seed.js';
 import { maxBoardEventId } from '../stream/board.js';
 import { capJson } from './cap.js';
@@ -105,6 +107,7 @@ export { likeLiteral, snippetOf } from '../api/ticket-search.js';
 // plan, results, output and transcript (get_ticket_artifacts), messages to a working agent
 // (message_agent) and a long poll for changes (wait_for_updates).
 // ADR-0032: recurring tickets (list_schedules, save_schedule, delete_schedule, run_schedule_now).
+// ADR-0047: the agents' saved memories (list_memories, delete_memory).
 // ADR-0033 (workflow advisor): process metrics and ranked findings over past sessions
 // (get_process_metrics, list_findings) and the `workflow_advisor` prompt; P2: the analyst
 // sub-agents' insights (get_process_report, get_insight).
@@ -1508,6 +1511,40 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
       if (!(await deleteSchedule(db, accountId, id))) {
         return fail('not_found', `No schedule ${id} in this account. Try list_schedules.`);
       }
+      return ok({ ok: true });
+    },
+  );
+
+  // ADR-0047: the memories this account's agents saved with `save_memory` (every later agent
+  // of the account gets them in its prompt).
+  register(
+    'list_memories',
+    {
+      title: 'List saved agent memories',
+      description:
+        'What this user’s agents saved with save_memory, newest first. Every later agent of ' +
+        'this user gets them in its prompt.',
+      inputSchema: {},
+      annotations: readOnly,
+    },
+    async () => {
+      const rows = await listMemories(db, accountId);
+      return ok({ memories: rows.map(memoryDto) });
+    },
+  );
+
+  register(
+    'delete_memory',
+    {
+      title: 'Delete a saved agent memory',
+      description: 'Remove one memory (id from list_memories): later agents no longer get it.',
+      inputSchema: { id: z.string().max(64) },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    async ({ id }) => {
+      const missing = () => fail('not_found', `No memory ${id} for this user. Try list_memories.`);
+      if (!UuidSchema.safeParse(id).success) return missing();
+      if (!(await deleteMemory(db, accountId, id))) return missing();
       return ok({ ok: true });
     },
   );

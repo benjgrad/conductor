@@ -32,6 +32,7 @@ use tokio::process::ChildStdin;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::attachments::memory::{self, SaveMemoryRequest};
 use crate::attachments::pages::{self, PublishPageRequest};
 use crate::attachments::upload::{self, AttachTarget};
 use crate::claude::driver::{
@@ -43,7 +44,8 @@ use crate::claude::edit_guard::write_edit_guard;
 use crate::claude::outcome_server::{
     ATTACH_FILE_TOOL, AttachFileHandler, AttachFileRequest, OUTCOME_TOOL_NAMES, OutcomeHandlers,
     OutcomeRegisterOptions, OutcomeRegistration, OutcomeServer, PERMISSION_TOOL, PUBLISH_PAGE_TOOL,
-    PublishPageHandler, RUN_GATE_TOOL, RunGateHandler, checked_transitions,
+    PublishPageHandler, RUN_GATE_TOOL, RunGateHandler, SAVE_MEMORY_TOOL, SaveMemoryHandler,
+    checked_transitions,
 };
 use crate::claude::stream_parser::{ParsedLine, parse_stream_line};
 use crate::platform::Platform;
@@ -566,6 +568,8 @@ pub fn build_claude_args(
         .chain(attach_tool(opts))
         // ADR-0038: and publish pages, for a state with the `pages` tool.
         .chain(publish_target(opts).map(|_| PUBLISH_PAGE_TOOL))
+        // ADR-0047: and save user-level memories, for a state with the `memory` tool.
+        .chain(memory_target(opts).map(|_| SAVE_MEMORY_TOOL))
         // R4: and run the gate's checks, when a transition runs any.
         .chain(run_gate_handler(opts).map(|_| RUN_GATE_TOOL))
         .collect();
@@ -1179,6 +1183,7 @@ impl CliDriver {
                 &shared,
                 attach_target(&opts),
                 publish_target(&opts),
+                memory_target(&opts),
                 run_gate_handler(&opts),
             ),
             OutcomeRegisterOptions {
@@ -1341,6 +1346,11 @@ fn publish_target(opts: &DriverStartOptions) -> Option<AttachTarget> {
     attach_target(opts).filter(|_| opts.publish_pages)
 }
 
+/// ADR-0047: where `save_memory` posts: the attach target, for a state with the `memory` tool.
+fn memory_target(opts: &DriverStartOptions) -> Option<AttachTarget> {
+    attach_target(opts).filter(|_| opts.save_memories)
+}
+
 /// R4: the session's `run_gate` handler: a working agent's (never a reviewer's), and only when
 /// an allowed transition runs checks, exactly when the outcome server lists the tool.
 fn run_gate_handler(opts: &DriverStartOptions) -> Option<RunGateHandler> {
@@ -1357,6 +1367,18 @@ fn publish_handler(target: AttachTarget) -> PublishPageHandler {
     Arc::new(move |req: PublishPageRequest| {
         let (client, target) = (client.clone(), target.clone());
         Box::pin(async move { pages::publish(&client, &target, &req).await })
+    })
+}
+
+/// `save_memory`'s handler: posts to `target`'s orchestrator (ADR-0047).
+fn memory_handler(target: AttachTarget) -> SaveMemoryHandler {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_default();
+    Arc::new(move |req: SaveMemoryRequest| {
+        let (client, target) = (client.clone(), target.clone());
+        Box::pin(async move { memory::save(&client, &target, &req).await })
     })
 }
 
@@ -1385,6 +1407,7 @@ fn handlers(
     shared: &Arc<Shared>,
     attach: Option<AttachTarget>,
     publish: Option<AttachTarget>,
+    remember: Option<AttachTarget>,
     run_gate: Option<RunGateHandler>,
 ) -> OutcomeHandlers {
     let (a, c, p) = (shared.clone(), shared.clone(), shared.clone());
@@ -1424,6 +1447,7 @@ fn handlers(
         })),
         on_attach_file: attach.map(attach_handler),
         on_publish_page: publish.map(publish_handler),
+        on_save_memory: remember.map(memory_handler),
         on_run_gate: run_gate,
     }
 }

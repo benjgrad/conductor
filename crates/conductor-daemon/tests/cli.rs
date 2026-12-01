@@ -151,7 +151,9 @@ async fn run_registers_and_exits_0_on_sigterm() {
             // R4: its agents can run_gate.
             "run_gate",
             // ADR-0043: it knows the `triage` tool alias.
-            "triage"
+            "triage",
+            // ADR-0047: its agents can save_memory.
+            "memory"
         ]),
         "{register}"
     );

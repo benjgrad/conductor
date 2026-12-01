@@ -455,7 +455,8 @@ describe('/mcp', () => {
     const names = (list.json.result as { tools: { name: string }[] }).tools.map((t) => t.name);
     // The tool set Ben approved (2026-10-30), plus ADR-0030's workflow tools, ADR-0032's
     // schedules and ADR-0033's advisor tools (P2: get_process_report, get_insight; P3:
-    // propose_change, list_change_proposals, apply_change) and R17's simulate_workflow: nothing else.
+    // propose_change, list_change_proposals, apply_change), R17's simulate_workflow and ADR-0047's
+    // list_memories / delete_memory: nothing else.
     expect(names.sort()).toEqual([
       'adopt_default_workflow',
       'answer_input',
@@ -464,6 +465,7 @@ describe('/mcp', () => {
       'clear_repo_checks',
       'create_ticket',
       'decide_proposed_ticket',
+      'delete_memory',
       'delete_schedule',
       'get_insight',
       'get_process_metrics',
@@ -475,6 +477,7 @@ describe('/mcp', () => {
       'list_change_proposals',
       'list_findings',
       'list_machines',
+      'list_memories',
       'list_repo_checks',
       'list_schedules',
       'list_tickets',
@@ -498,8 +501,9 @@ describe('/mcp', () => {
     // simulate_workflow, 06 §Backlog move_ticket); the list is what every client loads first, so it
     // stays small. ADR-0033 raised the budget from 18 KB to 20 KB for the advisor tools, and its
     // P3 amendment to 22 KB for the change-proposal tools, and ADR-0034 to 23 KB for
-    // decide_proposed_ticket, and R17 (Ben, 2026-11-11) to 24 KB for simulate_workflow.
-    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(24 * 1024);
+    // decide_proposed_ticket, and R17 (Ben, 2026-11-11) to 24 KB for simulate_workflow, and
+    // ADR-0047 to 25 KB for list_memories / delete_memory.
+    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(25 * 1024);
 
     const created = await call(a.access, 'create_ticket', {
       title: 'From MCP',
@@ -1354,6 +1358,40 @@ describe('/mcp for conversational clients', () => {
 });
 
 // ADR-0032: recurring schedules, over MCP.
+// ADR-0047: the agents' saved memories, listed and deleted inside the account.
+describe('/mcp memory tools', () => {
+  let main: TestApi;
+  beforeAll(async () => {
+    main = api;
+    api = await startApi({ db: db.pool, auth: AUTH, engine, boardBus, outputBus, transcripts });
+  });
+  afterAll(async () => {
+    await api.close();
+    api = main;
+  });
+
+  it("lists and deletes the account's own memories, never another account's", async () => {
+    const a = await connect();
+    const b = await connect();
+    const r = await db.pool.query<{ id: string }>(
+      'INSERT INTO user_memory (account_id, name, description, body) ' +
+        "VALUES ($1, 'local-feature-flags', 'How flags work', 'Set them locally.') RETURNING id",
+      [a.user.accountId],
+    );
+    const id = r.rows[0]!.id;
+    const listA = await call(a.access, 'list_memories', {});
+    expect(listA.isError).toBe(false);
+    expect((listA.body.memories as { id: string; name: string }[]).map((m) => m.name)).toEqual([
+      'local-feature-flags',
+    ]);
+    expect((await call(b.access, 'list_memories', {})).body.memories).toEqual([]);
+    const delB = await call(b.access, 'delete_memory', { id });
+    expect([delB.isError, errorOf(delB).code]).toEqual([true, 'not_found']);
+    expect((await call(a.access, 'delete_memory', { id })).body).toEqual({ ok: true });
+    expect((await call(a.access, 'list_memories', {})).body.memories).toEqual([]);
+  });
+});
+
 describe('/mcp schedule tools', () => {
   // Its own API instance for its own OAuth rate limits (as '/mcp for conversational clients').
   let main: TestApi;

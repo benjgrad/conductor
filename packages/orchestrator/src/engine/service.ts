@@ -61,6 +61,7 @@ import { repinParked } from './repin.js';
 import { storeProposedChecks } from './check-proposals.js';
 import { withMessageAttachments, withStartAttachments } from './attachments.js';
 import { withSkipPermissions } from './skip-permissions.js';
+import { withMemoryFeature, withUserMemories } from './memories.js';
 import { withPagesFeature } from './pages.js';
 import { withRunGateFeature } from './run-gate.js';
 import { withTriageFeature } from './triage-feature.js';
@@ -749,31 +750,41 @@ export class EngineServiceImpl implements EngineService {
       // ADR-0038: no `pages` tool for a daemon without publish_page (a note instead).
       // ADR-0039: skip permissions (a working agent on a daemon that honours it).
       // R4: a note instead of `run_gate` for a daemon without it.
+      // ADR-0047: no `memory` tool for a daemon without save_memory (a note instead), then the
+      // account's saved memories, for every agent session.
       const payload =
         cmd.kind === 'start_session'
-          ? await withSkipPermissions(
+          ? await withUserMemories(
               tx,
-              await withRunGateFeature(
+              await withMemoryFeature(
                 tx,
-                await withPagesFeature(
+                await withSkipPermissions(
                   tx,
-                  // ADR-0043: `review` for a triage on a daemon without the `triage` alias.
-                  await withTriageFeature(
+                  await withRunGateFeature(
                     tx,
-                    await withStartAttachments(
+                    await withPagesFeature(
                       tx,
-                      cmd.payload as JsonObject,
-                      ticket.id,
+                      // ADR-0043: `review` for a triage on a daemon without the `triage` alias.
+                      await withTriageFeature(
+                        tx,
+                        await withStartAttachments(
+                          tx,
+                          cmd.payload as JsonObject,
+                          ticket.id,
+                          cmd.target,
+                        ),
+                        cmd.target,
+                      ),
                       cmd.target,
                     ),
                     cmd.target,
                   ),
+                  ticket.id,
                   cmd.target,
                 ),
                 cmd.target,
               ),
-              ticket.id,
-              cmd.target,
+              ticket.account_id,
             )
           : // 06 §Attachments (chat): the files the human sent with the message or answer.
             (cmd.kind === 'send_message' || cmd.kind === 'send_input') &&

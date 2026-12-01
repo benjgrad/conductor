@@ -4,6 +4,7 @@ import type { SessionSnapshot } from '../engine/types.js';
 import { evaluateGuard, GUARD_REGISTRY, isRegisteredGuard, type GuardInput } from './guards.js';
 import { WorkflowDefinitionSchema } from './schema.js';
 import {
+  AVAILABLE_TOOL_ALIASES,
   BACKGROUND_TOOLS,
   forcesDontAsk,
   isToolAlias,
@@ -11,6 +12,7 @@ import {
   resolveToolPolicy,
   TOOL_ALIAS_NAMES,
   UnknownToolAliasError,
+  WRITE_TOOL_ALIASES,
 } from './tools.js';
 
 const wf = (name: string) =>
@@ -30,6 +32,12 @@ describe('TOOL_ALIASES (ADR-0005 ToolPolicy)', () => {
     expect(TOOL_ALIAS_NAMES).toEqual(
       expect.arrayContaining(['edit', 'bash', 'git', 'pr_skill', 'qa', 'bash_readonly', 'triage']),
     );
+  });
+
+  it('ADR-0047: `memory` is available and adds nothing to the policy (the driver adds save_memory)', () => {
+    expect(AVAILABLE_TOOL_ALIASES).toContain('memory');
+    expect(resolveToolPolicy(['read', 'memory'])).toEqual(resolveToolPolicy(['read']));
+    expect(WRITE_TOOL_ALIASES).not.toContain('memory');
   });
 
   it('scopes file tools to the worktree and never allows a bare Edit/Write', () => {
@@ -318,6 +326,8 @@ describe('bash_readonly (R7)', () => {
   it('forces dontAsk only without a write alias', () => {
     expect(forcesDontAsk(['bash_readonly'])).toBe(true);
     expect(forcesDontAsk(['read', 'bash_readonly', 'pages'])).toBe(true);
+    // ADR-0047: save_memory writes nothing on the machine, so it is no write alias either.
+    expect(forcesDontAsk(['read', 'bash_readonly', 'memory'])).toBe(true);
     expect(forcesDontAsk(['read'])).toBe(false);
     expect(forcesDontAsk([])).toBe(false);
     for (const w of ['edit', 'bash', 'git', 'pr_skill', 'qa'])

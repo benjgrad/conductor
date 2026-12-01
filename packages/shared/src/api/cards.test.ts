@@ -80,6 +80,24 @@ describe('toBoardCard / toInputRequestDto', () => {
     );
   });
 
+  it('column_entered_at: the session’s state_entered_at, else the ticket’s updated_at', () => {
+    const entered = new Date('2026-10-22T12:03:00.000Z');
+    expect(
+      toBoardCard(ticket, { ...session, state_entered_at: entered }, null, VIEW).column_entered_at,
+    ).toBe(entered.toISOString());
+    // A session row without it (an older caller) and a sessionless ticket: the ticket's updated_at.
+    expect(toBoardCard(ticket, session, null, VIEW).column_entered_at).toBe(
+      ticket.updated_at.toISOString(),
+    );
+    expect(toBoardCard({ ...ticket, status: 'ready' }, null, null, VIEW).column_entered_at).toBe(
+      ticket.updated_at.toISOString(),
+    );
+    // An older server's card has no column_entered_at and still parses.
+    const old: Partial<typeof BOARD_CARD_FIXTURE> = { ...BOARD_CARD_FIXTURE };
+    delete old.column_entered_at;
+    expect(BoardCardSchema.parse(old).column_entered_at).toBeUndefined();
+  });
+
   it('copies the ticket size (ADR-0037 §4, C2)', () => {
     expect(toBoardCard({ ...ticket, status: 'ready', size: 'M' }, null, null, VIEW).size).toBe('M');
   });

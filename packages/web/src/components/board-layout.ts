@@ -1,3 +1,5 @@
+import { isBoardSort, type BoardSort } from '../board/board-view.js';
+
 // UX-9: the board's stored layout, the collapsed column ids, per browser and per workflow.
 
 /** ADR-0010: the board shows one workflow; its name keys the remembered layout. */
@@ -74,6 +76,28 @@ export function writeFocus(on: boolean) {
   try {
     if (on) localStorage.setItem(FOCUS_KEY, 'on');
     else localStorage.removeItem(FOCUS_KEY);
+  } catch {
+    // Private mode or a full quota: the choice just isn't remembered.
+  }
+}
+
+/** 11-web-ui §Board filters, sort and paging: the board's sort, per browser and per workflow. */
+export const boardSortKey = (workflow: string) => `conductor.board.sort.${workflow}`;
+
+/** The stored sort; anything else (nothing, an unknown value) is the columns' own order. */
+export function readSort(workflow: string): BoardSort {
+  try {
+    const raw = localStorage.getItem(boardSortKey(workflow));
+    return isBoardSort(raw) ? raw : 'default';
+  } catch {
+    return 'default';
+  }
+}
+
+export function writeSort(workflow: string, sort: BoardSort) {
+  try {
+    if (sort === 'default') localStorage.removeItem(boardSortKey(workflow));
+    else localStorage.setItem(boardSortKey(workflow), sort);
   } catch {
     // Private mode or a full quota: the choice just isn't remembered.
   }

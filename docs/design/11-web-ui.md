@@ -335,6 +335,24 @@ An expanded column with no cards shows one muted line saying what it is for (`bo
 
 **Decided: a purpose line, not a strip by default.** UX-9's collapse is the user's choice, remembered per workflow. Collapsing every empty column automatically would make columns jump wider and narrower as cards come and go, and would fight FR-4's "new since collapsed" baselines. The phone layout never collapses. Anyone who wants an empty column out of the way can still collapse it.
 
+## Board filters, sort and paging
+
+**No sideways scroll inside a column.** A column and its cards may shrink below their content (`min-width: 0`), and the card list scrolls up and down only (`overflow-x: hidden`). A card title wraps anywhere (a URL, a long identifier) and stops at three lines with an ellipsis (`-webkit-line-clamp: 3`); the card button's `title` has the full title, and the title text stays its accessible name. A long chip in the meta row (external ref, schedule, base, state) and every badge is one line ending in an ellipsis, with the full text as its hover text. The board itself still scrolls sideways *between* columns beside an open panel ([§Desktop detail layout](#desktop-detail-layout-uxr-37)).
+
+**Paging.** A column shows its first 25 cards (`BOARD_PAGE_SIZE`, `packages/web/src/board/board-view.ts`), then a "Show 25 more (N left)" button that adds the next 25. Paging is in the browser: `GET /api/board` still sends every card. A new filter or sort starts every column at the first page again; card updates don't. Old Done tickets are also on the Archive page ([§Ticket search and Archive](#ticket-search-and-archive-uxr-85)).
+
+**Filters.** One toolbar above the board (`BoardToolbar.tsx`) filters every column at once:
+- a keyword field ("Filter cards"): every word must appear in the title, the external ref or the repo (case-insensitive);
+- Kind (All / Work / Personal), Repo (the repos on the board, shown without the host) and Priority (the priorities on the board).
+
+While any filter is on, the toolbar says "Showing X of Y" with a **Clear** button, a column heading shows `shown/total` ("3 of 40 shown" for screen readers), and a column whose cards all miss says "No cards match the filters". Filters are not remembered, so a hidden ticket never stays hidden after a reload. What counts as work waiting keeps the unfiltered counts: the collapsed-column attention dot (UX-9 FR-4), the phone's default column and the phone switcher's tab counts.
+
+**Sort.** Column order (each column's own, [06 §Kanban columns](06-human-input.md#kanban-columns-the-workflows-states)), Time in column (longest first, from `BoardCard.column_entered_at`: the session's `state_entered_at`, else the ticket's `updated_at`; a `card.moved` event restarts it; an older server's card uses `updated_at`), Priority (the lower P first, then the oldest ticket), Recently updated, Newest ticket. Ties fall back to ticket age, then id, so the order is stable. The sort is remembered per browser and per workflow in `localStorage` (`conductor.board.sort.<workflow>`, `board-layout.ts`). The view logic is pure functions in `board-view.ts`; the board's column queries (`board.ts`) stay unfiltered.
+
+**Queue order while filtered.** Reordering Queued by hand ([06 §Queue order](06-human-input.md#queue-order)) is off while a filter is on or the sort isn't Column order: moving a card among a subset, or in an order that isn't the pickup order, would be misleading. The column says "Clear the filters and use column order to reorder the queue"; **Reset to priority order** still works.
+
+**Phone.** The toolbar folds into a "Filter & sort" disclosure above the column switcher (with "X of Y" in its summary while filtered) and applies to the one column shown. A swipe that starts in it doesn't change columns.
+
 ## Feedback toasts (UXR-55)
 
 A completed action is confirmed in one shared toast (`components/Toast.tsx`). `ToastProvider` wraps the whole app (`App`), so every page has it, and it always renders one region: `role="status"`, `aria-live="polite"`, `aria-atomic`, named "Notifications". The live region exists before any text arrives. The toast sits fixed at the bottom centre, above the safe area, and ignores the pointer. It shows one message at a time: a new one replaces the old one and restarts the timer. It clears after 3 s (`TOAST_MS`), and the same text twice is re-keyed so it is announced again. `useToast()` outside a provider does nothing.

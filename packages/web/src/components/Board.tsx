@@ -24,10 +24,27 @@ import {
   type BoardColumnView,
   type BoardState,
 } from '../board/board.js';
+import {
+  BOARD_PAGE_SIZE,
+  boardRepos,
+  EMPTY_FILTER,
+  isFiltering,
+  matchesFilter,
+  viewColumn,
+  type BoardFilter,
+  type BoardSort,
+} from '../board/board-view.js';
 import { columnPurpose } from '../board/column-purpose.js';
 import { waitingOnYou } from '../board/waiting.js';
 import { routeHash } from '../nav.js';
-import { DEFAULT_BOARD_WORKFLOW, readCollapsed, writeCollapsed } from './board-layout.js';
+import {
+  DEFAULT_BOARD_WORKFLOW,
+  readCollapsed,
+  readSort,
+  writeCollapsed,
+  writeSort,
+} from './board-layout.js';
+import { BoardToolbar } from './BoardToolbar.js';
 import { AgentAvatar, cardAgent } from './agent-identity.js';
 import {
   ago,
@@ -123,12 +140,50 @@ export function Board({
   );
 
   // UX-9: every stored id is kept; one that is not a column now is ignored when rendering.
+  const mobile = useIsMobile();
   const [collapsed, setCollapsed] = useState(() => readCollapsed(workflow));
+  // 11-web-ui §Board filters, sort and paging: the sort is remembered per workflow, the filter not.
+  const [sort, setSortState] = useState<BoardSort>(() => readSort(workflow));
+  const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER);
   const [layoutOf, setLayoutOf] = useState(workflow);
   if (layoutOf !== workflow) {
     setLayoutOf(workflow);
     setCollapsed(readCollapsed(workflow));
+    setSortState(readSort(workflow));
   }
+  const setSort = useCallback(
+    (next: BoardSort) => {
+      setSortState(next);
+      writeSort(workflow, next);
+    },
+    [workflow],
+  );
+  const repos = useMemo(() => boardRepos(board.cards.values()), [board.cards]);
+  const priorities = useMemo(
+    () => [...new Set([...board.cards.values()].map((c) => c.priority))].sort((a, b) => a - b),
+    [board.cards],
+  );
+  const total = board.cards.size;
+  const shown = useMemo(
+    () =>
+      isFiltering(filter)
+        ? [...board.cards.values()].filter((c) => matchesFilter(c, filter)).length
+        : total,
+    [board.cards, filter, total],
+  );
+  const toolbar = (
+    <BoardToolbar
+      filter={filter}
+      sort={sort}
+      repos={repos}
+      priorities={priorities}
+      shown={shown}
+      total={total}
+      onFilter={setFilter}
+      onSort={setSort}
+      mobile={mobile}
+    />
+  );
   const isCollapsed = (id: string) => collapsed.has(id);
 
   // FR-4: each collapsed column's card count when it was collapsed (lowered when it drops), so a
@@ -163,7 +218,6 @@ export function Board({
 
   // 11-web-ui §Board: on a phone one column shows at a time, picked in the switcher or by a swipe.
   // Collapsing (UX-9) is desktop only: the phone column is never collapsed.
-  const mobile = useIsMobile();
   const [picked, setPicked] = useState<string | null>(null);
   const active =
     columns.find((c) => c.id === picked) ??
@@ -180,6 +234,7 @@ export function Board({
   if (mobile) {
     return (
       <div className="board board-mobile" {...swipe}>
+        {toolbar}
         {active && (
           <>
             <ColumnSwitcher
@@ -202,6 +257,8 @@ export function Board({
               agentStates={agentStates}
               columnTitles={columnTitles}
               showWorkflow={showWorkflow}
+              filter={filter}
+              sort={sort}
               {...(api ? { api } : {})}
             />
           </>
@@ -212,6 +269,7 @@ export function Board({
 
   return (
     <div className="board-area" hidden={hidden}>
+      {toolbar}
       <div
         className={`board${narrow ? ' board-narrow' : ''}`}
         // styles.css owns `.board`; the tracks depend on which columns are collapsed.
@@ -246,6 +304,8 @@ export function Board({
               agentStates={agentStates}
               columnTitles={columnTitles}
               showWorkflow={showWorkflow}
+              filter={filter}
+              sort={sort}
               {...(api ? { api } : {})}
             />
           );
@@ -340,9 +400,11 @@ function useSwipe(onSwipe: (step: 1 | -1) => void) {
   const start = useRef<{ x: number; y: number } | null>(null);
   return {
     onPointerDown: (e: PointerEvent) => {
-      // The switcher scrolls sideways on its own, and a queue handle moves a card: neither is a
-      // column swipe.
-      const inSwitcher = (e.target as Element).closest?.('.column-switcher, .queue-handle');
+      // The switcher scrolls sideways on its own, a queue handle moves a card, and the toolbar's
+      // text field selects text: none is a column swipe.
+      const inSwitcher = (e.target as Element).closest?.(
+        '.column-switcher, .queue-handle, .board-toolbar-disclosure',
+      );
       start.current = e.isPrimary === false || inSwitcher ? null : { x: e.clientX, y: e.clientY };
     },
     onPointerUp: (e: PointerEvent) => {
@@ -396,6 +458,9 @@ interface ColumnProps {
   agentStates: ReadonlySet<string>;
   columnTitles: ReadonlyMap<string, string>;
   showWorkflow: boolean;
+  /** 11-web-ui §Board filters, sort and paging: what the column shows of its cards, and in what order. */
+  filter: BoardFilter;
+  sort: BoardSort;
   api?: ApiClient;
 }
 
@@ -417,14 +482,33 @@ const Column = memo(function Column({
   agentStates,
   columnTitles,
   showWorkflow,
+  filter,
+  sort,
   api,
 }: ColumnProps) {
   const bodyId = `board-column-${col.id}`;
   const waiting = permissionCards.length;
   const oldest = permissionCards.find((c) => c.session_id !== null);
-  // 06 §Queue order: Queued cards can be put in the order they are picked up in.
-  const queue = useQueueOrder(col.kind === 'queued' ? api : undefined, col.cards);
-  const cards = queue.cards;
+  const filtering = isFiltering(filter);
+  // 06 §Queue order: Queued cards can be put in the order they are picked up in, but not while
+  // the view hides or re-sorts some of them: moving a card among a subset would be misleading.
+  const viewChanged = filtering || sort !== 'default';
+  const queue = useQueueOrder(col.kind === 'queued' ? api : undefined, col.cards, viewChanged);
+  const visible = useMemo(() => viewColumn(queue.cards, filter, sort), [queue.cards, filter, sort]);
+  // Paging: a long column (Done) shows BOARD_PAGE_SIZE cards, then "Show more". A new filter or
+  // sort starts over at the first page; card updates do not.
+  const viewKey = `${JSON.stringify(filter)}|${sort}`;
+  const [limit, setLimit] = useState(BOARD_PAGE_SIZE);
+  const [limitFor, setLimitFor] = useState(viewKey);
+  if (limitFor !== viewKey) {
+    setLimitFor(viewKey);
+    setLimit(BOARD_PAGE_SIZE);
+  }
+  const cards = visible.slice(0, limit);
+  const rest = visible.length - cards.length;
+  // The Queued column has cards that could be reordered, were the view not filtered or sorted.
+  const reorderBlocked =
+    col.kind === 'queued' && viewChanged && api !== undefined && col.cards.some(isReorderable);
   return (
     <section
       className={`column column-${col.id} column-kind-${col.kind}${collapsed ? ' collapsed' : ''}`}
@@ -444,7 +528,18 @@ const Column = memo(function Column({
             {collapsed ? '▸' : '▾'}
           </span>
           <span className="column-title">{col.title}</span>{' '}
-          <span className="count">{col.cards.length}</span>
+          {filtering ? (
+            <span className="count">
+              <span aria-hidden="true">
+                {visible.length}/{col.cards.length}
+              </span>
+              <span className="visually-hidden">
+                {visible.length} of {col.cards.length} shown
+              </span>
+            </span>
+          ) : (
+            <span className="count">{col.cards.length}</span>
+          )}
           {collapsed && waiting > 0 && (
             <span className="count-waiting" title={waitingForPermissionText(waiting)}>
               +{waiting}
@@ -471,6 +566,14 @@ const Column = memo(function Column({
       {/* UXR-54: an empty column says what it is for, instead of a tall blank box. */}
       {!collapsed && col.cards.length === 0 && waiting === 0 && (
         <p className="column-empty">{columnPurpose(col)}</p>
+      )}
+      {!collapsed && col.cards.length > 0 && visible.length === 0 && (
+        <p className="column-empty">No cards match the filters</p>
+      )}
+      {!collapsed && reorderBlocked && (
+        <p className="column-filter-note muted">
+          Clear the filters and use column order to reorder the queue
+        </p>
       )}
       {!collapsed && queue.enabled && queue.ranked && (
         <button
@@ -525,6 +628,15 @@ const Column = memo(function Column({
             </li>
           ))}
       </ul>
+      {!collapsed && rest > 0 && (
+        <button
+          type="button"
+          className="column-more"
+          onClick={() => setLimit((n) => n + BOARD_PAGE_SIZE)}
+        >
+          Show {Math.min(BOARD_PAGE_SIZE, rest)} more ({rest} left)
+        </button>
+      )}
     </section>
   );
 });
@@ -565,7 +677,12 @@ export function withQueueOrder(cards: readonly BoardCard[], order: readonly stri
 const sameOrder = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, i) => id === b[i]);
 
-function useQueueOrder(api: ApiClient | undefined, columnCards: BoardCard[]): QueueOrder {
+/** `locked`: the view is filtered or re-sorted, so no card moves (Reset still works). */
+function useQueueOrder(
+  api: ApiClient | undefined,
+  columnCards: BoardCard[],
+  locked = false,
+): QueueOrder {
   const [pending, setPending] = useState<readonly string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -582,7 +699,7 @@ function useQueueOrder(api: ApiClient | undefined, columnCards: BoardCard[]): Qu
     setPending(null);
   }
   const cards = pending === null ? columnCards : withQueueOrder(columnCards, pending);
-  const movable = api ? cards.filter(isReorderable).map((c) => c.ticket_id) : [];
+  const movable = api && !locked ? cards.filter(isReorderable).map((c) => c.ticket_id) : [];
   const ranked = columnCards.some((c) => (c.queue_position ?? null) !== null);
 
   const send = (next: readonly string[]) => {
@@ -610,14 +727,14 @@ function useQueueOrder(api: ApiClient | undefined, columnCards: BoardCard[]): Qu
     setDropAt(null);
   };
 
-  if (!api) {
+  if (!api || locked) {
     return {
-      enabled: false,
+      enabled: api !== undefined,
       cards,
       movable,
       ranked,
       dropAt: null,
-      error: null,
+      error,
       move,
       reset,
       listProps: {},
@@ -792,6 +909,8 @@ function Card({
         className="card-open"
         disabled={sessionId === null && !onSelectTicket}
         aria-pressed={selected}
+        // The title is clamped to three lines (11-web-ui §Board filters, sort and paging).
+        title={card.title}
         onClick={() =>
           sessionId !== null ? onSelect(sessionId) : onSelectTicket?.(card.ticket_id)
         }
@@ -826,7 +945,11 @@ function Card({
           {name}
           {idle && <span className="visually-hidden"> (idle)</span>}
         </span>
-        {card.external_ref && <span className="ref">{card.external_ref}</span>}
+        {card.external_ref && (
+          <span className="ref" title={card.external_ref}>
+            {card.external_ref}
+          </span>
+        )}
         {card.schedule && (
           // UXR-83 FR-5: the chip opens its schedule.
           <a

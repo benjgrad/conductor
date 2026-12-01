@@ -67,6 +67,9 @@
   color: var(--danger);
   font-weight: 600;
 }
+.card-alert-files code {
+  overflow-wrap: anywhere;
+}
 .card-alert-files {
   margin: 2px 0 0;
   padding-left: var(--space-4);
@@ -329,5 +332,53 @@ button.plan-approve {
 .column-empty {
   margin: var(--space-2) var(--space-2);
   color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* 11-web-ui §Board filters, sort and paging: one toolbar above the board; on a phone it folds
+   into a "Filter & sort" disclosure above the column switcher. */
+.board-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+.board-toolbar .board-filter-text {
+  flex: 0 1 240px;
+  min-width: 140px;
+}
+.board-toolbar-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.board-toolbar-field select {
+  max-width: 200px;
+}
+.board-toolbar-disclosure {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+.board-toolbar-disclosure > summary {
+  cursor: pointer;
+  padding: var(--space-1) 0;
+}
+.board-toolbar-disclosure .board-toolbar {
+  margin-top: var(--space-2);
+}
+.board-toolbar-disclosure .board-filter-text {
+  flex: 1 1 100%;
+}
+/* Paging: the rest of a long column, BOARD_PAGE_SIZE at a time. */
+.column-more {
+  width: 100%;
+  margin-top: var(--space-2);
+  flex: none;
+}
+.column-filter-note {
+  margin: 0 0 var(--space-2);
   font-size: var(--text-sm);
 }

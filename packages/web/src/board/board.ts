@@ -85,7 +85,8 @@ export function applyBoardEvent(state: BoardState, ev: BoardSseEvent): BoardStat
       return patch(
         state,
         state.cards.get(ev.ticket_id),
-        { column: ev.to, updated_at: ev.ts },
+        // The "Time in column" sort restarts with the move.
+        { column: ev.to, updated_at: ev.ts, column_entered_at: ev.ts },
         ev.id,
       );
     case 'session.status': {

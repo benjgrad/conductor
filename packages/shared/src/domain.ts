@@ -10,6 +10,11 @@ export const SessionStatusSchema = z.enum([
   'running',
   'needs_input',
   'waiting_external',
+  /**
+   * ADR-0048: a person or an AI client paused the ticket. Nothing runs for it, it holds no machine
+   * slot (not in the claim's SLOT_STATUSES) and no timer fires; `operator.resume` puts it back.
+   */
+  'paused',
   'done',
   'failed',
   'lost',
@@ -165,6 +170,8 @@ export const CardBadgeSchema = z.enum([
   'merged',
   /** ADR-0020 §6: Done through "Close without merging" (`context.__pr.closed`). */
   'closed_unmerged',
+  /** ADR-0048: the session is paused (it stays in its column). */
+  'paused',
 ]);
 export type CardBadge = z.infer<typeof CardBadgeSchema>;
 

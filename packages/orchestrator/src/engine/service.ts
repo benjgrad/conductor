@@ -252,6 +252,8 @@ export class EngineServiceImpl implements EngineService {
       // A fresh conversation replaces the parked agent: its old process (killed by apply) is
       // stale, so nothing it still sends can reach the new visit (10-contracts §Fresh conversation).
       event.type === 'human.fresh_conversation' ||
+      // ADR-0048: a pause kills what ran for the session; nothing it still sends may land.
+      (event.type === 'operator.pause' && s1.status === 'paused') ||
       stepFenced ||
       becameTerminal
     ) {

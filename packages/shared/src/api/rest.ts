@@ -144,6 +144,13 @@ export const API_PATHS = {
   /** 06 §Backlog: a backlog ticket → the queue (`ready`). */
   ticketEnqueue: (id: string) => `/api/tickets/${id}/enqueue`,
   /**
+   * ADR-0048: POST PauseTicketRequest → 202 OkResponse. Any non-terminal ticket: its session →
+   * `paused` (nothing runs, no machine slot); a session-less queued one → the Backlog.
+   */
+  ticketPause: (id: string) => `/api/tickets/${id}/pause`,
+  /** ADR-0048: POST → 202 OkResponse. A paused ticket back where it stopped; a backlog one → queue. */
+  ticketResume: (id: string) => `/api/tickets/${id}/resume`,
+  /**
    * ADR-0039: PUT SetSkipPermissionsRequest → TicketDetail, in any column (not `editable`-gated).
    * Turning it on also allows the session's pending permission prompts.
    */
@@ -457,7 +464,8 @@ export function awaitingApprovalOnly(step: GateStep): boolean {
  *   a move whose PR waits only on approvals (`awaitingApprovalOnly`) → the first event column
  *   (Waiting external) instead, same badge;
  * - otherwise its `workflow_state` (`columnForState`).
- * `waiting_for_build_slot` is added whenever the session has it.
+ * `waiting_for_build_slot` is added whenever the session has it, `paused` whenever it is paused
+ * (ADR-0048).
  */
 export function placeCard(
   ticketStatus: TicketStatus,
@@ -468,6 +476,8 @@ export function placeCard(
   view: CardView,
 ): CardPlacement {
   const badges: CardBadge[] = session?.waiting_for_build_slot ? ['waiting_for_build_slot'] : [];
+  // ADR-0048: a paused session keeps its column (where it will resume), badged `paused`.
+  if (session?.status === 'paused') badges.push('paused');
   const { columns, def } = view;
   if (ticketStatus === 'cancelled') {
     return { column: terminalColumn(columns), badges: [...badges, 'cancelled'], checking: null };
@@ -1261,6 +1271,10 @@ export const CancelSessionRequestSchema = z.object({ reason: z.string().optional
  */
 export const CancelTicketRequestSchema = z.object({ reason: z.string().max(500).optional() });
 export type CancelTicketRequest = z.infer<typeof CancelTicketRequestSchema>;
+
+/** ADR-0048: POST /api/tickets/:id/pause; `reason` is recorded on the pause mark and event. */
+export const PauseTicketRequestSchema = z.object({ reason: z.string().max(500).optional() });
+export type PauseTicketRequest = z.infer<typeof PauseTicketRequestSchema>;
 
 /**
  * POST /api/tickets/:id/reopen → 202 OkResponse. A ticket with a session is reopened as

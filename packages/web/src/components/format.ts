@@ -27,6 +27,7 @@ export const STATUS_LABELS: Record<SessionStatus, string> = {
   running: 'running',
   needs_input: 'needs input',
   waiting_external: 'waiting',
+  paused: 'paused',
   done: 'done',
   failed: 'failed',
   lost: 'lost',

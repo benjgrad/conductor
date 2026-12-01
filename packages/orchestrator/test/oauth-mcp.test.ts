@@ -456,7 +456,7 @@ describe('/mcp', () => {
     // The tool set Ben approved (2026-10-30), plus ADR-0030's workflow tools, ADR-0032's
     // schedules and ADR-0033's advisor tools (P2: get_process_report, get_insight; P3:
     // propose_change, list_change_proposals, apply_change), R17's simulate_workflow and ADR-0047's
-    // list_memories / delete_memory: nothing else.
+    // list_memories / delete_memory, and ADR-0048's pause_ticket / resume_ticket: nothing else.
     expect(names.sort()).toEqual([
       'adopt_default_workflow',
       'answer_input',
@@ -483,9 +483,11 @@ describe('/mcp', () => {
       'list_tickets',
       'message_agent',
       'move_ticket',
+      'pause_ticket',
       'propose_change',
       'reopen_ticket',
       'reorder_queue',
+      'resume_ticket',
       'run_schedule_now',
       'save_schedule',
       'save_workflow',
@@ -502,8 +504,9 @@ describe('/mcp', () => {
     // stays small. ADR-0033 raised the budget from 18 KB to 20 KB for the advisor tools, and its
     // P3 amendment to 22 KB for the change-proposal tools, and ADR-0034 to 23 KB for
     // decide_proposed_ticket, and R17 (Ben, 2026-11-11) to 24 KB for simulate_workflow, and
-    // ADR-0047 to 25 KB for list_memories / delete_memory.
-    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(25 * 1024);
+    // ADR-0047 to 25 KB for list_memories / delete_memory, and ADR-0048 to 26 KB for
+    // pause_ticket / resume_ticket.
+    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(26 * 1024);
 
     const created = await call(a.access, 'create_ticket', {
       title: 'From MCP',
@@ -568,7 +571,10 @@ const GATED_WORKFLOW = {
 };
 
 /** A ticket of `accountId` with one session in `status` (in `review` unless done). */
-async function seedTicketSession(accountId: string, status: 'needs_input' | 'done') {
+async function seedTicketSession(
+  accountId: string,
+  status: 'needs_input' | 'done' | 'running' | 'paused',
+) {
   await db.pool.query(
     'INSERT INTO workflow_definition (account_id, id, version, definition) VALUES ($3, $1, 1, $2) ' +
       'ON CONFLICT DO NOTHING',
@@ -869,6 +875,48 @@ describe('/mcp tools (approved set)', () => {
       event: { type: 'operator.cancel', reason: 'Not needed' },
     });
     expect(res.isError).toBe(true);
+  });
+
+  it('ADR-0048: pause_ticket / resume_ticket go through the engine; a queued one uses the Backlog', async () => {
+    const a = await minted();
+    const live = await seedTicketSession(a.user.accountId, 'running');
+    await call(a.access, 'pause_ticket', { ticket: live.ticketId, reason: 'Room for P0' });
+    expect(engine.calls.at(-1)).toMatchObject({
+      sessionId: live.sessionId,
+      event: { type: 'operator.pause', reason: 'Room for P0' },
+    });
+    // A session that isn't paused can't be resumed.
+    const notPaused = await call(a.access, 'resume_ticket', { ticket: live.ticketId });
+    expect(errorOf(notPaused).code).toBe('conflict');
+    const paused = await seedTicketSession(a.user.accountId, 'paused');
+    await call(a.access, 'resume_ticket', { ticket: paused.ticketId });
+    expect(engine.calls.at(-1)).toMatchObject({
+      sessionId: paused.sessionId,
+      event: { type: 'operator.resume' },
+    });
+    const again = await call(a.access, 'pause_ticket', { ticket: paused.ticketId });
+    expect(errorOf(again).code).toBe('conflict');
+    const done = await seedTicketSession(a.user.accountId, 'done');
+    expect(errorOf(await call(a.access, 'pause_ticket', { ticket: done.ticketId })).code).toBe(
+      'conflict',
+    );
+
+    const created = await call(a.access, 'create_ticket', {
+      title: 'Queued, then paused',
+      repo: 'github.com/acme/app',
+      body: '## Goal\nTest.',
+      kind: 'work',
+    });
+    const id = created.body.id as string;
+    const status = async () =>
+      (await db.pool.query<{ status: string }>('SELECT status FROM ticket WHERE id = $1', [id]))
+        .rows[0]!.status;
+    expect((await call(a.access, 'pause_ticket', { ticket: id })).isError).toBe(false);
+    expect(await status()).toBe('backlog');
+    expect(errorOf(await call(a.access, 'pause_ticket', { ticket: id })).code).toBe('conflict');
+    expect((await call(a.access, 'resume_ticket', { ticket: id })).isError).toBe(false);
+    expect(await status()).toBe('ready');
+    expect(errorOf(await call(a.access, 'resume_ticket', { ticket: id })).code).toBe('conflict');
   });
 
   it('reopen_ticket resumes a done ticket and refuses a live one; queued cancel and reopen', async () => {

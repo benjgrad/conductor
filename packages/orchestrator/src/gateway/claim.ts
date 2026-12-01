@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   MACHINE_LOST_CONTEXT_KEY,
+  PAUSED_CONTEXT_KEY,
   sessionBranch,
   WORKING_COPY_CONTEXT_KEY,
   type BoardSseEvent,
@@ -28,7 +29,7 @@ import {
 // it), capabilities (every requirement of
 // the effective workflow version, 10-contracts "Matching"), the repo rules (this machine's
 // `repo_allow`, every other unrevoked machine's `repo_exclusive`; ADR-0013 amendment 2026-10-30),
-// and the reopen / `__machine_lost` pins.
+// and the reopen / `__machine_lost` / `__paused` (ADR-0048) pins.
 // TD: no soft score (repo locality, affinity) yet (04 §2).
 
 /** Lease set by the claim and renewed by each heartbeat (04 §Leases). */
@@ -54,6 +55,8 @@ class ClaimAborted extends Error {}
  * `start_session`, which the daemon admits against its own live processes.
  */
 export const SLOT_STATUSES = ['assigned', 'running', 'needs_input'];
+// ADR-0048: `paused` is deliberately not a slot status: pausing a ticket frees its machine for
+// other work (the claim below never takes a ticket whose session is paused).
 
 export interface ClaimOptions {
   /** The required-capabilities cache (tests inject their own requirement function). */
@@ -203,6 +206,11 @@ export async function claimWork(
                              WHERE q.ticket_id = t.id AND q.status = 'queued'
                                AND q.context ? $13
                                AND (q.context -> $13 ->> 'machine_id') IS DISTINCT FROM $1)
+            -- ADR-0048: a resumed paused session runs only on the machine it was paused on.
+            AND NOT EXISTS (SELECT 1 FROM session q
+                             WHERE q.ticket_id = t.id AND q.status = 'queued'
+                               AND (q.context -> $15 ->> 'resumed') = 'true'
+                               AND (q.context -> $15 ->> 'machine_id') IS DISTINCT FROM $1)
             -- Repo rules: this machine's allow-list (null = any repo)…
             AND ($14::text[] IS NULL
                  OR EXISTS (SELECT 1 FROM unnest($14::text[]) AS a(p)
@@ -230,6 +238,7 @@ export async function claimWork(
           REPO_SCOPED_SQL,
           MACHINE_LOST_CONTEXT_KEY,
           machine.repo_allow,
+          PAUSED_CONTEXT_KEY,
         ],
       );
       const ticket = t.rows[0];

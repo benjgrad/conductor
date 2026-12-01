@@ -272,3 +272,64 @@ describe('POST /api/tickets/:id/backlog and /enqueue', () => {
     expect((await getTicket((await createTicket()).id)).status).toBe('ready');
   });
 });
+
+describe('POST /api/tickets/:id/pause and /resume (ADR-0048)', () => {
+  /** A ticket with a session in `status`. */
+  async function withSession(status: string) {
+    const t = await createTicket();
+    const s = await db.pool.query<{ id: string }>(
+      'INSERT INTO session (ticket_id, workflow_id, workflow_version, workflow_state, status) ' +
+        "VALUES ($1, 'cancel_wf', 1, 'implement', $2) RETURNING id",
+      [t.id, status],
+    );
+    return { ticketId: t.id, sessionId: s.rows[0]!.id };
+  }
+
+  it('a ticket with a session goes through the engine (operator.pause / operator.resume)', async () => {
+    const running = await withSession('running');
+    let calls = engine.calls.length;
+    await send('POST', API_PATHS.ticketPause(running.ticketId), { reason: 'P0 first' });
+    expect(engine.calls.slice(calls)).toEqual([
+      {
+        sessionId: running.sessionId,
+        event: { type: 'operator.pause', reason: 'P0 first' },
+        opts: { actor: 'ui' },
+      },
+    ]);
+    const paused = await withSession('paused');
+    calls = engine.calls.length;
+    await send('POST', API_PATHS.ticketResume(paused.ticketId), {});
+    expect(engine.calls.slice(calls)).toEqual([
+      { sessionId: paused.sessionId, event: { type: 'operator.resume' }, opts: { actor: 'ui' } },
+    ]);
+  });
+
+  it('409: pause a paused or finished one, resume one that is not paused', async () => {
+    const paused = await withSession('paused');
+    expect((await send('POST', API_PATHS.ticketPause(paused.ticketId), {})).status).toBe(409);
+    const done = await withSession('done');
+    expect((await send('POST', API_PATHS.ticketPause(done.ticketId), {})).status).toBe(409);
+    const running = await withSession('running');
+    const res = await send('POST', API_PATHS.ticketResume(running.ticketId), {});
+    expect(res.status).toBe(409);
+    expect((res.body.error as { message: string }).message).toMatch(/not paused/);
+  });
+
+  it('a queued ticket with no session is paused into the Backlog and resumed into the queue', async () => {
+    const t = await createTicket();
+    expect((await send('POST', API_PATHS.ticketPause(t.id), {})).status).toBe(202);
+    expect((await getTicket(t.id)).status).toBe('backlog');
+    const again = await send('POST', API_PATHS.ticketPause(t.id), {});
+    expect(again.status).toBe(409);
+    expect((again.body.error as { message: string }).message).toMatch(/already in the backlog/);
+    expect((await send('POST', API_PATHS.ticketResume(t.id), {})).status).toBe(202);
+    expect((await getTicket(t.id)).status).toBe('ready');
+    expect((await send('POST', API_PATHS.ticketResume(t.id), {})).status).toBe(409);
+
+    const c = await createTicket();
+    expect((await send('POST', API_PATHS.ticketCancel(c.id), {})).status).toBe(202);
+    expect((await send('POST', API_PATHS.ticketPause(c.id), {})).status).toBe(409);
+    expect((await send('POST', API_PATHS.ticketPause(crypto.randomUUID()), {})).status).toBe(404);
+    expect((await send('POST', API_PATHS.ticketPause(t.id), { reason: 7 })).status).toBe(400);
+  });
+});

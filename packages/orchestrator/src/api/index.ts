@@ -8,6 +8,7 @@ import {
   ApproveSessionRequestSchema,
   CancelSessionRequestSchema,
   CancelTicketRequestSchema,
+  PauseTicketRequestSchema,
   CreateTicketRequestSchema,
   DismissProposalRequestSchema,
   FreshConversationRequestSchema,
@@ -75,7 +76,13 @@ import { reorderQueue, resetQueueOrder } from './queue-order.js';
 import { createTicket, loadTicketDetail, updateTicket } from './tickets.js';
 import { searchTickets, toSearchResult } from './ticket-search.js';
 import { registerTeamRoutes } from './team.js';
-import { cancelTicket, moveTicket, reopenTicket } from './ticket-lifecycle.js';
+import {
+  cancelTicket,
+  moveTicket,
+  pauseTicket,
+  reopenTicket,
+  resumeTicket,
+} from './ticket-lifecycle.js';
 import { AttachmentLinkError, chatEchoText, registerAttachmentRoutes } from './attachments.js';
 import { registerMemoryRoutes } from './memories.js';
 import { registerPageRoutes } from './pages.js';
@@ -735,6 +742,39 @@ export const createApi = (({
         return reply.code(202).send(OK);
     }
   });
+
+  // ADR-0048: pause / resume the ticket in any column (ticket-lifecycle.ts).
+  for (const [path, op] of [
+    [API_PATHS.ticketPause(':id'), 'pause'],
+    [API_PATHS.ticketResume(':id'), 'resume'],
+  ] as const) {
+    app.post<IdParams>(path, async (req, reply) => {
+      const id = ticketId(req.params.id, reply);
+      if (id === undefined) return reply;
+      const account = req.auth!.scope.account_id;
+      let res;
+      if (op === 'pause') {
+        const body = parseBody(PauseTicketRequestSchema, req.body ?? {}, reply);
+        if (!body) return reply;
+        res = await pauseTicket({ db, engine }, account, id, body.reason, UI_ACTOR);
+      } else {
+        res = await resumeTicket({ db, engine }, account, id, UI_ACTOR);
+      }
+      switch (res.status) {
+        case 'not_found':
+          return sendError(reply, 404, 'not_found', `ticket ${id} not found`);
+        case 'conflict':
+          return sendError(reply, 409, 'conflict', res.reason);
+        case 'engine': {
+          const { status, code } = httpForApplyResult('cancel', res.result);
+          return sendError(reply, status, code, `operator.${op}: ${res.result.reason}`);
+        }
+        case 'applied':
+          for (const ev of res.events) boardBus.publish(ev);
+          return reply.code(202).send(OK);
+      }
+    });
+  }
 
   // 06 §Backlog: move a session-less ticket between Queued and the Backlog (ticket-lifecycle.ts).
   for (const [path, to] of [

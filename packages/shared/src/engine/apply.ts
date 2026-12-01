@@ -80,6 +80,14 @@ import {
   type MachineLostEvent,
 } from './machine-lost.js';
 import {
+  PAUSE_KILL_REASON,
+  pausedMarkOf,
+  RESUMED_HUMAN_QUESTION,
+  resumeAnswer,
+  withoutPausedMark,
+  withPausedMark,
+} from './pause.js';
+import {
   applyRepoChecks,
   moveCounter,
   moveName,
@@ -209,6 +217,7 @@ import {
   type EngineEvent,
   type GateStep,
   type HoldEndCause,
+  type PausedMark,
   type PendingAnswer,
   type SessionSnapshot,
   type WatchRuntime,
@@ -296,8 +305,10 @@ export const apply: ApplyFn = (def, snapshot, event, now) => {
   const step = new Step(def, snapshot, now);
   const reason = handle(step, event);
   if (reason !== null) return ignore(snapshot, reason);
-  // A finished session keeps no lost-machine pin: a reopen copies the context (ADR-0008).
-  if (TERMINAL_STATUSES.has(step.s.status)) step.s.context = withoutMachineLost(step.s.context);
+  // A finished session keeps no lost-machine or pause pin: a reopen copies the context (ADR-0008).
+  if (TERMINAL_STATUSES.has(step.s.status)) {
+    step.s.context = withoutPausedMark(withoutMachineLost(step.s.context));
+  }
   return { snapshot: step.s, effects: step.effects, ignored: null };
 };
 
@@ -309,6 +320,14 @@ function ignore(snapshot: SessionSnapshot, reason: ApplyIgnoreReason): ApplyResu
 
 function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
   if (e.type === 'machine.lost') return onMachineLost(st, e);
+  // ADR-0048: a paused session takes only a resume, a cancel and the bookkeeping of what it ran.
+  if (st.s.status === 'paused') {
+    const refused = pausedRefusal(e);
+    if (refused !== null) return refused;
+  }
+  // ADR-0048: in any status (a gate step included); onPause ends the step itself.
+  if (e.type === 'operator.pause') return onPause(st, e.reason ?? null);
+  if (e.type === 'operator.resume') return onResume(st);
   // 10-contracts §Lost machines: a revoked machine can never come back, so Cancel only.
   if (isRevokedPark(st.s)) {
     if (e.type === 'human.transition') return 'transition_not_allowed';
@@ -331,7 +350,7 @@ function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
     // The lost-machine mark pins the claim until the agent runs again (`session.started`). A
     // re-emit with no start_session (a command, check, event or human state) never gets one.
     if (reason === null && !st.effects.some((x) => x.type === 'start_session')) {
-      st.s.context = withoutMachineLost(st.s.context);
+      st.s.context = withoutPausedMark(withoutMachineLost(st.s.context));
     }
     return reason;
   }
@@ -572,7 +591,8 @@ function onStarted(st: Step, commandId: string): ApplyIgnoreReason | null {
   st.s.agent_process_live = true;
   if (START_FAILED_COUNTER in st.s.retry_counters) clearStartFailed(st);
   st.s.pending_answer = null; // the agent is running on it (§Pending answer)
-  st.s.context = withoutMachineLost(st.s.context); // running again (§Lost machines)
+  // Running again (§Lost machines; ADR-0048: the resume pin is used up).
+  st.s.context = withoutPausedMark(withoutMachineLost(st.s.context));
   if (st.s.status === 'assigned') st.setStatus('running');
   return null;
 }
@@ -801,6 +821,144 @@ function onFreshConversation(
   return null;
 }
 
+// ---------------------------------------------------------------- pause and resume (ADR-0048)
+//
+// `operator.pause` stops whatever runs for the session and parks it in status `paused`, which holds
+// no machine slot and no timer; `operator.resume` puts it back where it was. The mark
+// (`context.__paused`) remembers where, and after a resume into the queue pins the claim to the
+// machine it ran on (the worktree and Claude's transcript are there).
+
+/** What a paused session refuses (null: the event is handled as usual). */
+function pausedRefusal(e: EngineEvent): ApplyIgnoreReason | null {
+  switch (e.type) {
+    case 'operator.resume':
+    case 'operator.cancel':
+    case 'spend.reported':
+    case 'agent.claude_session_id':
+    case 'human.requirements':
+    // The pause detached the agent process: its exit is a command_id_mismatch.
+    case 'agent.exited':
+      return null;
+    case 'command.refused':
+      return e.command_kind === 'kill' ? 'kill_refused' : 'wrong_status';
+    case 'timer.fired':
+    case 'watch.fired':
+    case 'default.fired':
+    case 'concurrency.checked':
+      return 'stale_timer';
+    default:
+      return 'wrong_status';
+  }
+}
+
+/** Bank the wall time of the state being left (as `requeue` does): not a parked or queued one. */
+function bankPausedWallTime(st: Step): void {
+  const s = st.s;
+  if (s.status === 'assigned' || s.status === 'running') {
+    const name = s.step !== null ? s.step.from : s.workflow_state;
+    const state = name === null ? undefined : st.def.states[name];
+    if (state !== undefined && state.type !== 'human' && state.type !== 'event') {
+      const elapsed = (st.now.getTime() - Date.parse(s.state_entered_at)) / 1000;
+      if (elapsed > 0) s.wall_seconds += elapsed;
+    }
+  }
+  s.state_entered_at = st.now.toISOString();
+}
+
+/** `operator.pause`: any non-terminal status but `paused` (terminal ones never reach here). */
+function onPause(st: Step, reason: string | null): ApplyIgnoreReason | null {
+  const s = st.s;
+  if (s.status === 'paused' || TERMINAL_STATUSES.has(s.status)) return 'wrong_status';
+  const from = s.status as PausedMark['status'];
+  const stepKind = s.step !== null ? s.step.kind : null;
+  // Paused time never counts: bank what ran so far (a step's source state included).
+  bankPausedWallTime(st);
+  // A gate step ends (back in its source state); the session kill below stops its process.
+  if (s.step !== null) leaveStep(st, false);
+  // Kill whatever runs for the session on its machine: the agent (a parked live process too), a
+  // command, a connector, a step's reviewer or check. The wrapper fences the session, so a late
+  // event of the killed process is stale.
+  if (
+    s.machine_id !== null &&
+    (from === 'assigned' || from === 'running' || s.agent_process_live || stepKind !== null)
+  ) {
+    st.emit({ type: 'kill', reason: PAUSE_KILL_REASON });
+  }
+  s.agent_command_id = null;
+  s.agent_process_live = false;
+  const name = s.workflow_state;
+  if (s.state_deadline !== null && name !== null) st.setDeadline(name, null);
+  disarmWatch(st);
+  // ADR-0041: a paused question never answers itself.
+  if (defaultRuntime(s.context) !== null) s.context = withDefault(s.context, null);
+  s.context = withPausedMark(s.context, {
+    state: name,
+    status: from,
+    machine_id: s.machine_id,
+    at: st.now.toISOString(),
+    reason,
+    resumed: false,
+    step: stepKind,
+  });
+  // The claim never takes a ticket whose session is paused; keep its ticket off `ready`.
+  if (from === 'queued') st.ticket('in_progress');
+  st.setStatus('paused');
+  return null;
+}
+
+/** `operator.resume`: only while `paused`; back where the pause left it. */
+function onResume(st: Step): ApplyIgnoreReason | null {
+  const s = st.s;
+  if (s.status !== 'paused') return 'wrong_status';
+  const mark = pausedMarkOf(s.context);
+  const name = s.workflow_state;
+  const state = name === null ? undefined : st.def.states[name];
+  s.state_entered_at = st.now.toISOString();
+  if (state?.type === 'human' && name !== null) {
+    s.context = withoutPausedMark(s.context);
+    if (mark?.step != null) {
+      // The pause ended a gate step leaving this human state: its request was answered, so the
+      // human chooses again.
+      enter(st, name, {
+        ...NO_ROUTE,
+        kind: 'approval',
+        question: RESUMED_HUMAN_QUESTION,
+        skipEntry: true,
+        record: engineMove('fallback', null, 'resumed after a pause'),
+      });
+      return null;
+    }
+    st.setStatus('needs_input');
+    st.setDeadline(name, deadlineFor(state, st.now));
+    armWatch(st, name);
+    return null;
+  }
+  if (state?.type === 'event' && name !== null) {
+    s.context = withoutPausedMark(s.context);
+    st.setStatus('waiting_external');
+    st.setDeadline(name, deadlineFor(state, st.now));
+    armWatch(st, name);
+    return null;
+  }
+  // An agent, command or connector state (or none yet): back to the queue. The claim re-emits the
+  // state's command; an agent resumes its conversation with the resume text as its answer.
+  const pin = mark?.machine_id ?? s.machine_id;
+  s.machine_id = null;
+  if (state?.type === 'agent') {
+    s.pending_answer = {
+      input_request_id: s.pending_answer?.input_request_id ?? null,
+      answer: resumeAnswer(s.pending_answer?.answer ?? null),
+    };
+  }
+  s.context =
+    mark !== null && pin !== null && name !== null
+      ? withPausedMark(s.context, { ...mark, machine_id: pin, resumed: true })
+      : withoutPausedMark(s.context);
+  st.setStatus('queued');
+  st.ticket('ready');
+  return null;
+}
+
 // ---------------------------------------------------------------- lost machines (U-068, M2-T06)
 //
 // 10-contracts §Machines protocol v2, "Lost machines" (machine-lost.ts plans; 05 §Lost machines).
@@ -838,6 +996,8 @@ function onMachineLost(st: Step, e: MachineLostEvent): ApplyIgnoreReason | null 
   }
   // (A), and (B) for a queued session waiting on its pinned machine after "Continue".
   const prev = s.status;
+  // ADR-0048: a paused session parked by a revoke is no longer paused (its mark would pin it).
+  s.context = withoutPausedMark(s.context);
   const target = fallbackHumanState(st.def);
   const question = machineLostQuestion(name, e.reason, e.offline_ms);
   if (s.step !== null) leaveStep(st, false);
@@ -2117,6 +2277,10 @@ function handleStep(
     case 'operator.cancel':
       failSession(st, 'cancelled', e.reason ?? 'operator_cancel');
       return null;
+    case 'operator.pause':
+    case 'operator.resume':
+      // `handle` takes both before a step is looked at.
+      return 'wrong_status';
     case 'operator.message':
       // A human's message hands the ticket back to the worker (out of an agent state): while the
       // conditions are pending or the move is held (ADR-0027), and while conductor runs the checks

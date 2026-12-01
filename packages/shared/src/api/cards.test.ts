@@ -209,6 +209,17 @@ describe('placeCard: the column-for-card rules (ADR-0010 §Board)', () => {
     );
   });
 
+  it('ADR-0048: a paused session stays in its column, badged `paused`', () => {
+    expect(place({ status: 'paused' as never, workflow_state: 'implementing' })).toMatchObject({
+      column: 'implementing',
+      badges: ['paused'],
+    });
+    expect(place({ status: 'paused' as never, workflow_state: null })).toMatchObject({
+      column: 'queued',
+      badges: ['paused'],
+    });
+  });
+
   it('failed / lost / cancelled land in Done with a badge', () => {
     expect(place({ status: 'failed' as never, workflow_state: 'implementing' })).toMatchObject({
       column: 'done',

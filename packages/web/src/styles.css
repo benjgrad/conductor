@@ -446,6 +446,10 @@ a.card-schedule:hover {
 .status-done {
   color: var(--ok);
 }
+/* ADR-0048: a paused session is muted: nothing runs until someone resumes it. */
+.status-paused {
+  color: var(--muted);
+}
 .status-failed,
 .status-lost {
   color: var(--danger);

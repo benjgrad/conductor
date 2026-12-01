@@ -84,6 +84,14 @@ describe('waitingOn', () => {
       'In the backlog: no agent picks it up until move_ticket sends it to the queue.',
     );
   });
+
+  it('ADR-0048: a paused ticket waits on nobody, and names resume_ticket', () => {
+    const c = card({ status: 'paused' });
+    expect(waitingOn(c, { ticketStatus: 'in_progress' })).toBe('nobody');
+    expect(statusLine({ card: c, waiting: 'nobody', ticketStatus: 'in_progress' })).toContain(
+      'resume_ticket',
+    );
+  });
 });
 
 describe('statusLine', () => {

@@ -47,7 +47,7 @@ Connectors added on claude.ai also show up in Claude Desktop for the same Claude
 | `save_schedule` | Create or edit a recurring job: a cron (`0 9 * * 1-5` = weekdays at 09:00) and timezone, the ticket's title, instructions and repo, and the machines it runs on (e.g. your work laptop, for its skills and plugins). `enabled: false` pauses it |
 | `delete_schedule` | Remove a recurring job (its past tickets stay) |
 | `run_schedule_now` | Run a recurring job now, without moving its next run |
-| `get_workflow` | The workflow: its states and transitions, or one state in full |
+| `get_workflow` | The workflow: its states and transitions, one state in full, or (`full`) the whole definition |
 | `save_workflow` | Save a new version of your account's workflow (it changes your new, reopened and parked tickets). It can't remove an approval |
 | `adopt_default_workflow` | Replace your edits with the newest shipped `conductor` workflow |
 | `get_process_metrics` | How your tickets moved over the last days: time in each state, repo or machine, checks that fail, questions, permission denials |

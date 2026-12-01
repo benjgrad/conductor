@@ -93,7 +93,7 @@ import {
 import { deleteMemory, listMemories, memoryDto } from '../engine/memories.js';
 import { conductorDefaultAvailable, newestShippedConductor } from '../engine/seed.js';
 import { maxBoardEventId } from '../stream/board.js';
-import { capJson } from './cap.js';
+import { capJson, TOOL_RESULT_MAX_BYTES } from './cap.js';
 import { simulateRecordedTicket } from './simulate.js';
 import { WAITING_ON_USER, statusLine, statusReport, waitingOn, type WaitingOn } from './status.js';
 import { waitForUpdates, type ChangeRow } from './updates.js';
@@ -175,7 +175,9 @@ export const WORKFLOW_ADVISOR_PROMPT = [
     'and how to roll it back. ' +
     'Prefer the narrowest scope: one repo’s checks before the workflow, one state before many. ' +
     'For a workflow change, first simulate_workflow the draft against the finding’s example ' +
-    'tickets and say where their routes would differ. Show me its diff.',
+    'tickets and say where their routes would differ. Propose a workflow change as a `patch` ' +
+    '(JSON Patch on the paths you change; read them with get_workflow `state` or `full`), not ' +
+    'a whole definition. Show me its diff.',
   '5. Ask me to confirm. Only then apply_change it (confirm: true). On conflict, read again and ' +
     'propose anew; never retry blindly.',
   '6. Later: list_change_proposals with its id shows the metric before vs after the change; ' +
@@ -387,6 +389,31 @@ const RESULT_CLIP = 1500;
 const QUEUE_REFS_MAX = 50;
 /** wait_for_updates: the longest wait, under nginx's and the clients' timeouts. */
 export const WAIT_MAX_SECONDS = 50;
+
+/** get_workflow `full`: JSON characters per page; escaped (≤ 3 bytes each) they fit the cap. */
+export const WORKFLOW_JSON_PAGE = 2400;
+
+/**
+ * get_workflow `full`: the whole definition when the result fits the MCP cap, else one page of its
+ * JSON (`definition_json`) for the client to join and parse, so nothing is ever truncated.
+ */
+export function fullWorkflowPage(head: Record<string, unknown>, def: unknown, cursor: number) {
+  const whole = { ...head, definition: def };
+  if (
+    cursor === 0 &&
+    Buffer.byteLength(JSON.stringify(whole), 'utf8') <= TOOL_RESULT_MAX_BYTES - 64
+  ) {
+    return whole;
+  }
+  const page = pageOf(JSON.stringify(def), cursor, WORKFLOW_JSON_PAGE);
+  return {
+    ...head,
+    definition_json: page.text,
+    cursor: page.cursor,
+    next_cursor: page.next_cursor,
+    total_chars: page.total_chars,
+  };
+}
 
 /** One page of `text` from character `cursor`: `next_cursor` null at the end. */
 export function pageOf(text: string, cursor: number, size = ARTIFACT_PAGE) {
@@ -1257,8 +1284,8 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
     {
       title: 'Pause a ticket',
       description:
-        'Pause a ticket in any column to free its machine for other work: its agent or checks ' +
-        'stop; an unstarted queued one goes to the Backlog. resume_ticket undoes it.',
+        'Pause a ticket in any column to free its machine: its agent stops (an unstarted one ' +
+        'goes to the Backlog). resume_ticket undoes it.',
       inputSchema: { ticket: z.string().max(64), reason: z.string().max(500).optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
@@ -1277,9 +1304,7 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
     'resume_ticket',
     {
       title: 'Resume a ticket',
-      description:
-        'Resume a paused ticket where it stopped (its agent resumes its conversation), or queue a ' +
-        'backlog one.',
+      description: 'Resume a paused ticket where it stopped, or queue a backlog one.',
       inputSchema: { ticket: z.string().max(64) },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
@@ -1645,17 +1670,19 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
       title: 'Get the workflow',
       description:
         'The workflow (default `conductor`, latest unless `version`). Without `state`: each ' +
-        'state’s type, title and transitions, and the gates that run checks; with `state`: its ' +
-        'full definition. `default_available`: a newer shipped default (adopt_default_workflow). ' +
-        'To edit, read the states and send the whole definition to save_workflow.',
+        'state’s type, title and transitions, and the gates that run checks; with `state`: it in ' +
+        'full; with `full`: everything, paged if long. ' +
+        '`default_available`: a newer shipped default (adopt_default_workflow).',
       inputSchema: {
         workflow_id: z.string().min(1).max(100).optional().describe('Default conductor'),
         version: z.number().int().min(1).optional().describe('Default the latest'),
         state: z.string().min(1).max(100).optional().describe('One state in full'),
+        full: z.boolean().optional(),
+        cursor: z.number().int().optional().describe('full: from next_cursor'),
       },
       annotations: readOnly,
     },
-    async ({ workflow_id, version, state }) => {
+    async ({ workflow_id, version, state, full, cursor }) => {
       const id = workflow_id ?? CONDUCTOR_WORKFLOW_ID;
       const detail = await loadWorkflowDetail(db, id, version ?? null, who.scope.account_id);
       if (!detail) {
@@ -1678,6 +1705,7 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
         }
         return ok({ ...head, state, definition: s });
       }
+      if (full === true) return ok(fullWorkflowPage(head, def, cursor ?? 0));
       return ok({
         ...head,
         start: def.start,
@@ -1941,19 +1969,22 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
       title: 'Propose change',
       description:
         'Store ONE change for the user to confirm; returns its diff. Nothing changes until ' +
-        'apply_change.',
+        'apply_change. A workflow change is a JSON Patch (RFC 6902) on base_version; the rest is kept.',
       // Loose shapes keep the tool list small: createProposal validates everything (zod).
       inputSchema: {
         title: z.string(),
         change: z
           .unknown()
           .describe(
-            '{kind:"repo_checks",repo,checks|null}|' +
-              '{kind:"workflow",workflow_id,base_version,definition}',
+            "{kind:'repo_checks',repo,checks|null}|" +
+              "{kind:'workflow',workflow_id,base_version,patch|definition}, e.g. patch:" +
+              "[{op:'add',path:'/states/implementing/timeout',value:'4h'}]",
           ),
         rationale: z.string(),
         evidence: z.unknown().describe('[{finding_id?,text}]'),
-        expected_effect: z.unknown().describe('{metric,scope?,direction,text}'),
+        expected_effect: z
+          .unknown()
+          .describe('{metric,scope?:{state?,repo?,check?},direction,text}'),
         rollback: z.string(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

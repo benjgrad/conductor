@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RepoChecksSchema } from '../workflow/repo-checks.js';
+import { JsonPatchSchema } from './patch.js';
 import { WorkflowDefinitionSchema } from '../workflow/schema.js';
 import { stateKey } from './gates.js';
 import {
@@ -51,11 +52,45 @@ export const RepoChecksChangeSchema = z.strictObject({
   checks: RepoChecksSchema.nullable(),
 });
 
+/** A stored proposal's change (`change_proposal.payload`): a workflow change is always whole. */
 export const ProposalChangeSchema = z.discriminatedUnion('kind', [
   WorkflowChangeSchema,
   RepoChecksChangeSchema,
 ]);
 export type ProposalChange = z.infer<typeof ProposalChangeSchema>;
+
+/**
+ * A workflow change as propose_change takes it: the whole new `definition`, or a JSON Patch
+ * (RFC 6902) the server applies to the stored definition at `base_version`. Exactly one of them.
+ * The store resolves a patch to the whole definition, so what is stored is a `WorkflowChangeSchema`.
+ */
+export const WorkflowChangeInputSchema = z
+  .strictObject({
+    kind: z.literal('workflow'),
+    workflow_id: z.string().min(1).max(100),
+    base_version: z.number().int().min(1),
+    definition: z.record(z.string(), z.unknown()).optional(),
+    /** e.g. `[{op:'replace', path:'/states/implementing/timeout', value:'4h'}]`. */
+    patch: JsonPatchSchema.optional(),
+  })
+  .superRefine((c, ctx) => {
+    if ((c.definition === undefined) === (c.patch === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['patch'],
+        message:
+          'Give either `patch` (a JSON Patch, RFC 6902) or the whole `definition`, not both.',
+      });
+    }
+  });
+export type WorkflowChangeInput = z.infer<typeof WorkflowChangeInputSchema>;
+
+/** propose_change's `change`: a repo's checks, or a workflow (whole or patched). */
+export const ProposalChangeInputSchema = z.discriminatedUnion('kind', [
+  WorkflowChangeInputSchema,
+  RepoChecksChangeSchema,
+]);
+export type ProposalChangeInput = z.infer<typeof ProposalChangeInputSchema>;
 
 export const EffectMetricSchema = z.enum([
   'median_stay',
@@ -69,7 +104,10 @@ export type EffectMetric = z.infer<typeof EffectMetricSchema>;
 
 export const ExpectedEffectSchema = z.strictObject({
   metric: EffectMetricSchema,
-  /** Narrow the metric: a state, a repo, a check command. */
+  /**
+   * Narrow the metric: `{state?: string, repo?: string, check?: string}` (a state name, a repo,
+   * a check's command or name), all optional; default `{}` (everything).
+   */
   scope: z
     .strictObject({
       state: z.string().min(1).max(100).optional(),
@@ -100,7 +138,7 @@ export type ProposalMeta = z.infer<typeof ProposalMetaSchema>;
 
 /** propose_change's input (and the store's): the metadata and the change itself. */
 export const ProposeChangeInputSchema = ProposalMetaSchema.extend({
-  change: ProposalChangeSchema,
+  change: ProposalChangeInputSchema,
 });
 export type ProposeChangeInput = z.infer<typeof ProposeChangeInputSchema>;
 

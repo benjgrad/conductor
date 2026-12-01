@@ -2,9 +2,12 @@
 // HTTP against a test database (the routes, the security hook and the SDK transport are the
 // subject). Needs `pnpm db:up`.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import {
   API_PATHS,
+  diffWorkflow,
+  validateWorkflow,
   CONDUCTOR_V4,
   CONDUCTOR_V4_DEF,
   SNAPSHOT_FIXTURE,
@@ -504,8 +507,9 @@ describe('/mcp', () => {
     // stays small. ADR-0033 raised the budget from 18 KB to 20 KB for the advisor tools, and its
     // P3 amendment to 22 KB for the change-proposal tools, and ADR-0034 to 23 KB for
     // decide_proposed_ticket, and R17 (Ben, 2026-11-11) to 24 KB for simulate_workflow, and
-    // ADR-0047 to 25 KB for list_memories / delete_memory, and ADR-0048 to 26 KB for
-    // pause_ticket / resume_ticket.
+    // ADR-0047 to 25 KB for list_memories / delete_memory, ADR-0033's workflow-patch amendment
+    // (Ben, 2026-12-01) to 26 KB for propose_change `patch` and get_workflow `full` (ADR-0048's
+    // pause_ticket / resume_ticket fit inside it).
     expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(26 * 1024);
 
     const created = await call(a.access, 'create_ticket', {
@@ -1624,7 +1628,7 @@ describe('/mcp workflow tools', () => {
     expect((await call(a.access, 'list_repo_checks', {})).body.repos).toEqual([]);
   });
 
-  it('get_workflow outlines the workflow, or returns one state in full', async () => {
+  it('get_workflow outlines the workflow, returns one state in full, or all of it (full)', async () => {
     await seedConductorWorkflow(db.pool, { log: null });
     const a = await connect();
     const outline = await call(a.access, 'get_workflow', {});
@@ -1641,6 +1645,62 @@ describe('/mcp workflow tools', () => {
     expect(one.body).toMatchObject({ state: 'implementing', definition: { type: 'agent' } });
     const missing = await call(a.access, 'get_workflow', { state: 'nope' });
     expect([missing.isError, errorOf(missing).code]).toEqual([true, 'not_found']);
+
+    // `full`: the whole stored definition, paged when long; fed back, it round-trips.
+    /** Every page of get_workflow `full`, joined; no page is ever truncated. */
+    const readFull = async (workflow_id: string) => {
+      const first = await call(a.access, 'get_workflow', { workflow_id, full: true });
+      expect(first.isError).toBe(false);
+      expect(first.body.truncated).toBeUndefined();
+      if (first.body.definition !== undefined) return { body: first.body, pages: 1 };
+      let json = '';
+      let cursor: number | null = 0;
+      let pages = 0;
+      while (cursor !== null) {
+        const page = await call(a.access, 'get_workflow', { workflow_id, full: true, cursor });
+        expect(page.body.truncated).toBeUndefined();
+        json += page.body.definition_json as string;
+        cursor = page.body.next_cursor as number | null;
+        pages++;
+      }
+      return { body: { ...first.body, definition: JSON.parse(json) as unknown }, pages };
+    };
+
+    // A long definition (the shipped v7, with notify, instructions and prompts) comes in pages.
+    const v7 = JSON.parse(
+      readFileSync(
+        new URL('../../../docs/design/workflows/conductor.v7.json', import.meta.url),
+        'utf8',
+      ),
+    ) as Record<string, unknown>;
+    const saved = await call(a.access, 'save_workflow', { definition: { ...v7, id: 'big' } });
+    expect(saved.isError).toBe(false);
+    const big = await readFull('big');
+    expect(big.pages).toBeGreaterThan(1);
+    const bigDef = big.body.definition as Record<string, unknown>;
+    expect(Object.keys(bigDef)).toEqual(expect.arrayContaining(['notify', 'instructions']));
+    const checked = validateWorkflow(bigDef);
+    expect(checked.ok).toBe(true);
+    expect(diffWorkflow({ ...v7, id: 'big' }, checked.ok ? checked.def : null)).toEqual([]);
+
+    // Fed back as a whole definition: it validates and changes nothing.
+    for (const id of ['big', 'conductor']) {
+      const { body } = await readFull(id);
+      const again = await call(a.access, 'propose_change', {
+        title: 'Round trip',
+        change: {
+          kind: 'workflow',
+          workflow_id: id,
+          base_version: body.version,
+          definition: body.definition,
+        },
+        rationale: 'r',
+        evidence: [{ text: 'e' }],
+        expected_effect: { metric: 'questions', direction: 'down', text: 'x' },
+        rollback: 'r',
+      });
+      expect([again.isError, errorOf(again).code]).toEqual([true, 'no_change']);
+    }
   });
 
   // ADR-0030 §Amendment: saving a workflow over MCP.

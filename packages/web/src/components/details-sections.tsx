@@ -177,7 +177,7 @@ export function WorkflowSection({ detail }: { detail: SessionDetail }) {
   );
 }
 
-/** Approve (event states waiting on ui.approve) and cancel. */
+/** Approve (event states waiting on ui.approve), pause / resume (ADR-0048) and cancel. */
 export function Actions({
   api,
   detail,
@@ -219,11 +219,36 @@ export function Actions({
     }
   }
 
-  if (!canApprove && !canCancel) return null;
+  // ADR-0048: pause in any column to free the machine for other work; Resume carries on.
+  const paused = card.status === 'paused';
+  const ticketId = card.ticket_id;
+
   return (
     <section aria-label="Actions" className="actions">
       <h4>Actions</h4>
+      {paused && (
+        <p className="muted">Paused: nothing runs and it holds no machine until you resume it.</p>
+      )}
       <div className="actions-row">
+        {paused ? (
+          <button
+            type="button"
+            disabled={busy}
+            title="It carries on where it stopped"
+            onClick={() => void run(() => api.resumeTicket(ticketId))}
+          >
+            Resume
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            title="Stop its agent and free its machine for other work; Resume carries on"
+            onClick={() => void run(() => api.pauseTicket(ticketId))}
+          >
+            Pause
+          </button>
+        )}
         {canApprove && (
           <div className="approve">
             <input

@@ -12,6 +12,7 @@ import type {
   BoardResponse,
   BoardSseEvent,
   CancelTicketRequest,
+  PauseTicketRequest,
   ChangeProposalDetail,
   ChangeProposalListResponse,
   ChangeKind,
@@ -178,6 +179,13 @@ export interface ApiClient {
   moveToBacklog(ticketId: string): Promise<OkResponse>;
   /** POST /api/tickets/:id/enqueue (06 §Backlog): a backlog ticket → Queued. 409 otherwise. */
   moveToQueue(ticketId: string): Promise<OkResponse>;
+  /**
+   * POST /api/tickets/:id/pause (ADR-0048): stop what runs and free the machine (a session-less
+   * queued ticket goes to the Backlog). 409 conflict when finished, paused or in the backlog.
+   */
+  pauseTicket(ticketId: string, req?: PauseTicketRequest): Promise<OkResponse>;
+  /** POST /api/tickets/:id/resume (ADR-0048): a paused ticket back where it stopped. 409 otherwise. */
+  resumeTicket(ticketId: string): Promise<OkResponse>;
   /**
    * POST /api/tickets/:id/proposals/approve (06 §Proposed tickets): creates the proposed ticket,
    * once (approving again returns the same one). 409 conflict when it was dismissed.

@@ -1016,6 +1016,9 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
     emit([{ type: 'card.upserted', session_id: null, ticket_id: ticketId, card: next }]);
   }
 
+  /** ADR-0048: the status a paused session card goes back to. */
+  const pausedFrom = new Map<string, SessionStatus>();
+
   function moveSessionless(
     ticketId: string,
     from: 'ready' | 'backlog',
@@ -1464,6 +1467,35 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
     // 06 §Backlog: only a session-less ticket moves between Queued and the Backlog.
     moveToBacklog: (ticketId) => moveSessionless(ticketId, 'ready', 'backlog'),
     moveToQueue: (ticketId) => moveSessionless(ticketId, 'backlog', 'ready'),
+
+    // ADR-0048: a session card is paused in place (badged); a session-less queued one is backlogged.
+    pauseTicket: (ticketId) => {
+      const card = cards.get(ticketId);
+      if (!card?.session_id) return moveSessionless(ticketId, 'ready', 'backlog');
+      return reply((): OkResponse => {
+        if (card.status === null || card.status === 'paused' || TERMINAL.has(card.status)) {
+          throw new ApiRequestError(409, 'conflict', `the session is ${card.status ?? 'queued'}`);
+        }
+        pausedFrom.set(ticketId, card.status);
+        update(card, { status: 'paused', badges: [...card.badges, 'paused'] });
+        return { ok: true };
+      });
+    },
+    resumeTicket: (ticketId) => {
+      const card = cards.get(ticketId);
+      if (!card?.session_id) return moveSessionless(ticketId, 'backlog', 'ready');
+      return reply((): OkResponse => {
+        if (card.status !== 'paused') {
+          throw new ApiRequestError(409, 'conflict', 'the ticket is not paused');
+        }
+        update(card, {
+          status: pausedFrom.get(ticketId) ?? 'queued',
+          badges: card.badges.filter((b) => b !== 'paused'),
+        });
+        pausedFrom.delete(ticketId);
+        return { ok: true };
+      });
+    },
 
     listRepoChecks: () =>
       reply(() => ({

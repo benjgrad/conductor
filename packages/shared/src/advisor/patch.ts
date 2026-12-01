@@ -5,6 +5,9 @@ import { stableJson } from './diff.js';
 // applies it to the stored definition at `base_version`, so the fields it doesn't touch (the
 // `notify` policy, `instructions`, prompts) are kept exactly as they are. Pure: no I/O here.
 
+/** The largest document (as JSON) a patch may make: `copy` and `add` can't grow past it. */
+export const PATCH_MAX_BYTES = 256 * 1024;
+
 /** The most ops one patch may carry. */
 export const WORKFLOW_PATCH_MAX_OPS = 50;
 
@@ -42,6 +45,8 @@ class PatchError extends Error {
     super(message);
   }
 }
+
+const sizeOf = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v) ?? '').length;
 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -151,7 +156,11 @@ function remove(doc: unknown, pointer: string): unknown {
  * `doc` with the RFC 6902 `ops` applied in order, or the first op that failed (its index, the
  * pointer and why). All or nothing; `doc` itself is never changed.
  */
-export function applyJsonPatch(doc: unknown, ops: readonly JsonPatchOp[]): JsonPatchResult {
+export function applyJsonPatch(
+  doc: unknown,
+  ops: readonly JsonPatchOp[],
+  maxBytes = PATCH_MAX_BYTES,
+): JsonPatchResult {
   let out: unknown = structuredClone(doc);
   for (const [index, op] of ops.entries()) {
     try {
@@ -191,6 +200,10 @@ export function applyJsonPatch(doc: unknown, ops: readonly JsonPatchOp[]): JsonP
           out = put(out, op.path, value, false);
           break;
         }
+      }
+      // Checked after every op, so repeated copies can't double the document past the cap.
+      if (op.op !== 'remove' && op.op !== 'test' && sizeOf(out) > maxBytes) {
+        throw new PatchError(op.path, `the result would be over ${maxBytes} bytes`);
       }
     } catch (e) {
       if (!(e instanceof PatchError)) throw e;

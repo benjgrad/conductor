@@ -91,6 +91,18 @@ describe('applyJsonPatch (RFC 6902)', () => {
     );
   });
 
+  it('refuses a patch whose result grows past the cap (repeated copies)', () => {
+    // Each copy carries both earlier copies, so the document doubles every op.
+    const doubling: JsonPatchOp[] = Array.from({ length: 50 }, (_, i) => ({
+      op: 'copy',
+      from: '/states',
+      path: i % 2 === 0 ? '/states/a' : '/states/b',
+    }));
+    const res = applyJsonPatch(doc(), doubling, 4096);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.message).toContain('over 4096 bytes');
+  });
+
   it('stops at the first failing op and reports its index', () => {
     const res = err([
       { op: 'replace', path: '/budget/minutes', value: 480 },

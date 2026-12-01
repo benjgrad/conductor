@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { recordVerdict, setRequirements, withRequirements } from '@conductor/shared';
 import { describe, expect, it } from 'vitest';
+import { capJson } from './cap.js';
 import type { RequestAuth } from '../auth/middleware.js';
 import { lastTicketKind } from '../api/tickets.js';
 import {
@@ -13,6 +14,7 @@ import {
 import {
   buildMcpServer,
   FINDINGS_PAGE,
+  fullWorkflowPage,
   frictionReport,
   requirementsReport,
   REPORT_FRICTIONS_MAX,
@@ -286,6 +288,32 @@ describe('change-proposal tools (ADR-0033 P3)', () => {
     expect(queries).toEqual([]);
   });
 
+  it('propose_change refuses a malformed workflow patch before touching the database', async () => {
+    const { client, queries } = await connectAdvisor();
+    const res = await client.callTool({
+      name: 'propose_change',
+      arguments: {
+        title: 't',
+        change: {
+          kind: 'workflow',
+          workflow_id: 'conductor',
+          base_version: 1,
+          patch: [{ op: 'frobnicate', path: '/budget/minutes' }],
+        },
+        rationale: 'r',
+        evidence: [{ text: 'e' }],
+        expected_effect: { metric: 'questions', direction: 'down', text: 'x' },
+        rollback: 'r',
+      },
+    });
+    const body = JSON.parse(textOf(res)) as {
+      error: { code: string; details: { path: string }[] };
+    };
+    expect([res.isError, body.error.code]).toEqual([true, 'invalid_input']);
+    expect(body.error.details.some((d) => d.path.startsWith('change'))).toBe(true);
+    expect(queries).toEqual([]);
+  });
+
   it('list_change_proposals pages the account’s proposals', async () => {
     const { client, queries } = await connectAdvisor((sql) =>
       sql.includes('count(*)') ? [{ n: 0 }] : [],
@@ -511,5 +539,33 @@ describe('get_ticket requirements (ADR-0045)', () => {
       },
     });
     expect(requirementsReport({})).toEqual({});
+  });
+});
+
+describe('fullWorkflowPage', () => {
+  const head = { id: 'w', version: 3, versions: [1, 2, 3], default_available: null };
+
+  it('returns a short definition whole', () => {
+    expect(fullWorkflowPage(head, { a: 1 }, 0)).toEqual({ ...head, definition: { a: 1 } });
+  });
+
+  it('pages a long one; no page is cut by the result cap, and the pages join back', () => {
+    // Quotes, newlines and 3-byte characters: what makes an escaped page grow the most.
+    const def = {
+      prompt: '“quoted” \n’ '.repeat(3000),
+      list: Array.from({ length: 200 }, (_, i) => i),
+    };
+    let json = '';
+    let cursor: number | null = 0;
+    while (cursor !== null) {
+      const page = fullWorkflowPage(head, def, cursor) as {
+        definition_json: string;
+        next_cursor: number | null;
+      };
+      expect(capJson(page).truncated).toBe(false);
+      json += page.definition_json;
+      cursor = page.next_cursor;
+    }
+    expect(JSON.parse(json)).toEqual(def);
   });
 });

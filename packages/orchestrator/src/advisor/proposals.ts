@@ -1,4 +1,5 @@
 import {
+  applyJsonPatch,
   approvalsWeakened,
   capDiff,
   compareMetrics,
@@ -25,7 +26,9 @@ import {
   type ChangeStatus,
   type EvidenceItem,
   type ExpectedEffect,
+  type JsonPatch,
   type ProposalChange,
+  type ProposalChangeInput,
   type ProposalReview,
   type RepoChecks,
   type StructuralChange,
@@ -203,7 +206,7 @@ interface Prepared {
 async function prepare(
   q: Queryable,
   accountId: string,
-  change: ProposalChange,
+  change: ProposalChangeInput,
 ): Promise<ProposalResult<Prepared>> {
   if (change.kind === 'repo_checks') {
     const repo = repoChecksKey(change.repo);
@@ -217,26 +220,111 @@ async function prepare(
       },
     };
   }
-  const problem = workflowJsonProblem(change.definition);
+  const { workflow_id, base_version } = change;
+  if (change.patch !== undefined) {
+    const patched = await resolvePatch(q, accountId, workflow_id, base_version, change.patch);
+    if (!patched.ok) return patched;
+    return prepareWorkflow(q, accountId, workflow_id, base_version, patched.value);
+  }
+  return prepareWorkflow(q, accountId, workflow_id, base_version, change.definition ?? {});
+}
+
+/** Patch ops may not touch what the server owns. */
+const SERVER_OWNED = ['/id', '/version'];
+const serverOwned = (pointer: string) =>
+  SERVER_OWNED.some((p) => pointer === p || pointer.startsWith(`${p}/`)) || pointer === '';
+
+/**
+ * A workflow patch (RFC 6902) applied to the stored definition at `base_version`, which must be
+ * the latest: the whole definition it makes, or why it can't (the op, the path and the reason).
+ * Fields the patch doesn't touch are the stored ones, unchanged.
+ */
+async function resolvePatch(
+  q: Queryable,
+  accountId: string,
+  workflowId: string,
+  baseVersion: number,
+  patch: JsonPatch,
+): Promise<ProposalResult<Record<string, unknown>>> {
+  for (const [i, op] of patch.entries()) {
+    const touched = [op.path, ...('from' in op ? [op.from] : [])].find(serverOwned);
+    if (touched !== undefined) {
+      return failure(
+        'invalid_input',
+        `patch op ${i} (${op.op}): ${touched || '""'} is set by the server.`,
+        {
+          details: [
+            { path: touched, message: 'id and version are set by the server; patch a field' },
+          ],
+        },
+      );
+    }
+  }
+  if (JSON.stringify(patch).includes(TRUNCATED)) {
+    return failure(
+      'invalid_input',
+      `The patch contains "${TRUNCATED}": a tool result was cut short. Read that part again ` +
+        '(get_workflow with `state` or `full`) before proposing.',
+    );
+  }
+  const latest = await latestWorkflow(q, workflowId, accountId);
+  if (latest === null) return failure('not_found', `No workflow ${workflowId}.`);
+  if (latest.version !== baseVersion) {
+    return failure(
+      'conflict',
+      `${workflowId} is at version ${latest.version}, not ${baseVersion}: read it again with ` +
+        'get_workflow and patch that version.',
+      { latest: latest.version },
+    );
+  }
+  if (latest.def === null) {
+    return failure(
+      'invalid_workflow',
+      `${workflowId} v${baseVersion} no longer parses: propose the whole definition instead.`,
+    );
+  }
+  const res = applyJsonPatch(latest.def, patch);
+  if (!res.ok) {
+    const op = patch[res.index]!;
+    return failure('invalid_input', `patch op ${res.index} (${op.op}) failed: ${res.message}`, {
+      details: [{ path: res.path, message: res.message }],
+    });
+  }
+  const value = res.value;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return failure('invalid_input', 'The patched workflow is not an object.');
+  }
+  return { ok: true, value: value as Record<string, unknown> };
+}
+
+/** A whole workflow definition: checked, compared with `base_version`, and diffed. */
+async function prepareWorkflow(
+  q: Queryable,
+  accountId: string,
+  workflowId: string,
+  baseVersion: number,
+  definition: Record<string, unknown>,
+): Promise<ProposalResult<Prepared>> {
+  const problem = workflowJsonProblem(definition);
   if (problem !== null) return failure('invalid_input', problem);
-  const checked = validateWorkflow(change.definition);
+  const checked = validateWorkflow(definition);
   if (!checked.ok) {
     return failure('invalid_workflow', 'workflow definition is invalid', {
       details: workflowDetails(checked.errors),
     });
   }
-  if (checked.def.id !== change.workflow_id) {
+  if (checked.def.id !== workflowId) {
     return failure(
       'invalid_input',
-      `definition.id is ${checked.def.id}, not the workflow_id ${change.workflow_id}.`,
+      `definition.id is ${checked.def.id}, not the workflow_id ${workflowId}.`,
     );
   }
-  const latest = await latestWorkflow(q, change.workflow_id, accountId);
-  if (latest === null) return failure('not_found', `No workflow ${change.workflow_id}.`);
-  if (latest.version !== change.base_version) {
+  const latest = await latestWorkflow(q, workflowId, accountId);
+  if (latest === null) return failure('not_found', `No workflow ${workflowId}.`);
+  if (latest.version !== baseVersion) {
     return failure(
       'conflict',
-      `${change.workflow_id} is at version ${latest.version}, not ${change.base_version}: read it ` +
+      `${workflowId} is at version ${latest.version}, not ${baseVersion}: read it ` +
         'again with get_workflow.',
       { latest: latest.version },
     );
@@ -253,7 +341,12 @@ async function prepare(
   return {
     ok: true,
     value: {
-      change: { ...change, definition: checked.def as unknown as Record<string, unknown> },
+      change: {
+        kind: 'workflow',
+        workflow_id: workflowId,
+        base_version: baseVersion,
+        definition: checked.def as unknown as Record<string, unknown>,
+      },
       base: { version: latest.version },
       diff: diffWorkflow(latest.def ?? {}, checked.def),
     },

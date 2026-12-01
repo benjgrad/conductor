@@ -180,7 +180,9 @@ async fn a_kill_during_the_setup_stops_it_and_nothing_is_spawned() {
     let start = setup_start(&c, sid, 1);
     c.send(&start.msg);
     c.until_true(|| runner.running_count() == 1).await;
-    assert_eq!(c.acks(start.cid).len(), 1);
+    // The ack and the setup's start race (the ack can be read after the runner is running, as on
+    // macOS CI): wait for it rather than assert it at once.
+    c.until_true(|| c.acks(start.cid).len() == 1).await;
     c.send(&kill(sid, Some(Uuid::new_v4()), None, "operator_cancel", 1));
     let exit = c.first_data("exit").await;
     assert_eq!(

@@ -200,6 +200,10 @@ describe('applyBoardEvent', () => {
   it('card.moved sets the column', () => {
     const s = applyBoardEvent(boardOf(running), BOARD_SSE_FIXTURES['card.moved']);
     expect(col(s, 'needs_input').map((c) => c.ticket_id)).toEqual([running.ticket_id]);
+    // The "Time in column" sort counts from the move.
+    expect(s.cards.get(running.ticket_id)?.column_entered_at).toBe(
+      BOARD_SSE_FIXTURES['card.moved'].ts,
+    );
   });
 
   it('input.requested / input.answered set and clear the question badge', () => {

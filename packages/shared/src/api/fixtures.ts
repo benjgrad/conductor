@@ -69,6 +69,7 @@ export const BOARD_CARD_FIXTURE: BoardCard = {
   input_request: null,
   created_at: ts,
   updated_at: ts,
+  column_entered_at: ts,
 };
 
 export const BOARD_SSE_FIXTURES: { [K in BoardSseEventType]: Extract<BoardSseEvent, { type: K }> } =

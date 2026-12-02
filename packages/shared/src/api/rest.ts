@@ -871,6 +871,12 @@ export const BoardCardSchema = z.object({
    * that nobody approved or dismissed yet; absent ≡ none (and in every other column).
    */
   proposals_pending: z.number().int().positive().optional(),
+  /**
+   * When the card entered its column: the session's `state_entered_at`, else the ticket's
+   * `updated_at` (Backlog / Queued). The board's "Time in column" sort (11-web-ui §Board filters,
+   * sort and paging). Absent ≡ an older server: the client falls back to `updated_at`.
+   */
+  column_entered_at: IsoDateTimeSchema.optional(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
@@ -2144,6 +2150,8 @@ export interface CardSessionLike {
   watch_deadline?: Ts | null;
   /** ADR-0039: the `session.base_ref` jsonb (`SessionBase`); absent or invalid ≡ null. */
   base_ref?: unknown;
+  /** When the session entered its current state: `BoardCard.column_entered_at`; absent ≡ unknown. */
+  state_entered_at?: Ts | null;
   updated_at: Ts;
 }
 
@@ -2309,6 +2317,7 @@ export function toBoardCard(
         : null,
     created_at: iso(ticket.created_at),
     updated_at: sUpd > tUpd ? sUpd : tUpd,
+    column_entered_at: session?.state_entered_at ? iso(session.state_entered_at) : tUpd,
     ...(ticket.queue_position !== undefined ? { queue_position: ticket.queue_position } : {}),
     ...(ticket.agent_name !== undefined ? { agent_name: ticket.agent_name } : {}),
     ...(ticket.schedule_id != null

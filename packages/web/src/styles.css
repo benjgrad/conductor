@@ -325,6 +325,8 @@ main {
   overflow-x: auto;
 }
 .column {
+  /* A grid item may shrink below its content, so a long title never widens the column. */
+  min-width: 0;
   background: color-mix(in srgb, var(--panel) 60%, var(--bg));
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -354,6 +356,7 @@ main {
 }
 
 .card {
+  min-width: 0;
   background: var(--panel);
   /* UXR-24: a visible edge, so cards don't blur into the column. */
   border: 1px solid var(--card-edge);
@@ -368,15 +371,25 @@ main {
   box-shadow: 0 0 0 1px var(--accent);
 }
 .card-open {
+  min-width: 0;
+  max-width: 100%;
   border: none;
   padding: 0;
   text-align: left;
   background: none;
   font-weight: 600;
 }
-/* UXR-22: the card title is a step above the body, not extra bold. */
+/* UXR-22: the card title is a step above the body, not extra bold. 11-web-ui §Board filters,
+   sort and paging: it wraps anywhere (a URL, a long identifier) and stops at three lines with an
+   ellipsis; the button's title has it all. */
 .card-title {
   font-size: var(--text-md);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .card-open:disabled {
   opacity: 1;
@@ -389,6 +402,18 @@ main {
   gap: 4px 8px;
   color: var(--muted);
   font-size: var(--text-sm);
+}
+/* A long chip (an external ref, a schedule, a base) ends in an ellipsis; its title has it all. */
+.card-meta > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.card-meta > .ref,
+.card-meta > .tag,
+.card-meta > .card-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* UXR-83 FR-5: the recurring chip links to its schedule; it keeps the meta row's look. */
 a.card-schedule {
@@ -1860,6 +1885,8 @@ button.link {
     position: relative;
     flex: 1;
     min-height: 0;
+    /* Up and down only: a card never makes its column scroll sideways. */
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
   }

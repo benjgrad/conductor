@@ -12,6 +12,7 @@ import type { ApiClient } from '../api/client.js';
 import { createMockApi } from '../api/mock.js';
 import { mockChecking, SEED_IDS } from '../api/mock-data.js';
 import { boardFromResponse, type BoardState } from '../board/board.js';
+import { BOARD_PAGE_SIZE } from '../board/board-view.js';
 import { cardAgent } from './agent-identity.js';
 import { Board } from './Board.js';
 import { boardLayoutKey } from './board-layout.js';
@@ -155,7 +156,9 @@ describe('board card request preview (UX-4)', () => {
     const { container } = renderCards(cards);
     const ms = performance.now() - t0;
     const previews = container.querySelectorAll('.card-preview');
-    expect(previews).toHaveLength(200);
+    // 11-web-ui §Board filters, sort and paging: a long column renders one page; the rest wait.
+    expect(previews).toHaveLength(BOARD_PAGE_SIZE);
+    expect(screen.getByRole('button', { name: 'Show 25 more (175 left)' })).toBeTruthy();
     // jsdom does no layout: the no-jump guarantee is Board.css (3-line clamp, fixed max-height)
     // plus a bounded preview string, so a card's height never depends on the report's length.
     for (const p of previews) {
@@ -745,7 +748,6 @@ describe('collapsible columns (UX-9)', () => {
     fireEvent.click(toggle('Planning'));
     expect(document.querySelectorAll('.column.collapsed')).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Expand all' })).toBeNull();
-    expect(document.querySelector('.board-toolbar')).toBeNull();
     fireEvent.click(toggle('Done'));
     expect(document.querySelectorAll('.column.collapsed')).toHaveLength(1);
     expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(['planning']);

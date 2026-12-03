@@ -66,7 +66,8 @@ export async function reconcileOnReconnect(
         machine_name: scope.machineName,
       });
       const after = res.status === 'applied' ? res.snapshot.status : null;
-      const outcome = res.status === 'applied' ? res.snapshot.status : `${res.status} ${res.reason}`;
+      const outcome =
+        res.status === 'applied' ? res.snapshot.status : `${res.status} ${res.reason}`;
       log(
         `${scope.machineName}: session ${c.id} ${c.status} → ${outcome} ` +
           '(the daemon restarted without its process)',

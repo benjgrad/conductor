@@ -172,10 +172,7 @@ async function loadMachine(
   accountId: string,
   id: string,
 ): Promise<MachineListRow | null> {
-  const res = await db.query<MachineListRow>(`${MACHINE_SELECT} AND m.id = $2`, [
-    accountId,
-    id,
-  ]);
+  const res = await db.query<MachineListRow>(`${MACHINE_SELECT} AND m.id = $2`, [accountId, id]);
   return res.rows[0] ?? null;
 }
 

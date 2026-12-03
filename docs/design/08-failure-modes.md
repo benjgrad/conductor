@@ -37,6 +37,12 @@ Notes:
 - The daemon keeps supervising local sessions and buffers events to disk with `seq`. It reconnects with backoff and replays.
 - The lease grace (2 min) means a blip never marks a session lost.
 
+## Daemon restarted
+A crash, Ctrl-C, `taskkill` or an update restarts the daemon without the agents and checks it ran; its event buffer (`daemon.json`) survives.
+- It re-registers and replays the buffer. Events under an older token than the session's are refused `stale_fencing_token` and killed; they keep nothing alive.
+- Its first heartbeat lists what it really runs. The gateway compares it with the sessions holding that machine's slots and applies `machine.lost {reason: daemon_restarted}` to each missing one (skipping a session whose command is still to be delivered): gate checks re-run by themselves (twice at most, then park), any other lost work parks as needs_input with "<machine> restarted, and this session's work stopped with it" and Continue / Cancel, and a parked session's dead process stops holding a slot. Each applied `machine.lost` bumps the fencing token.
+- `running_sessions` drops to the daemon's live work, so queued tickets are claimed at its next `request_work` ([10 §Lost machines](10-contracts.md#machines-protocol-v2)).
+
 ## Orchestrator crash mid-transition
 - The state change and outgoing commands commit atomically through the outbox, so nothing is lost. On restart, the dispatcher re-sends `pending`/`sent`-but-unacked rows, and daemons dedupe on `command_id`.
 - In-flight SSE clients reconnect with `Last-Event-ID`.

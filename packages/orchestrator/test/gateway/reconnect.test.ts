@@ -132,9 +132,11 @@ async function killDaemon(d: FakeDaemon): Promise<void> {
   await expect
     .poll(
       async () =>
-        (await db.pool.query<{ status: string }>('SELECT status FROM machine WHERE id = $1', [
-          machineId,
-        ])).rows[0]!.status,
+        (
+          await db.pool.query<{ status: string }>('SELECT status FROM machine WHERE id = $1', [
+            machineId,
+          ])
+        ).rows[0]!.status,
     )
     .toBe('offline');
 }

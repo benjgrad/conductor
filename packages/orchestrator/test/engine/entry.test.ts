@@ -113,6 +113,8 @@ describe('the step in context (no migration)', () => {
     // R3: defaulted as well.
     skipped_checks: [],
     requirements: [],
+    // Reconnect reconciliation (daemon_restarted): defaulted as well.
+    restart_retries: 0,
   };
 
   it('splitStep reads __entry and the legacy ADR-0009 __review; joinStep writes __entry only', () => {

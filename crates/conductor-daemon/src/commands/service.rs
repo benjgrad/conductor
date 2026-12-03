@@ -31,7 +31,12 @@
 //!   user's own (a logon task gets it). Logs: `<root>\logs\daemon.log` (stderr; the previous run
 //!   in `daemon.log.1`), `daemon.out.log`, `launcher.log`. Stopping the task (`schtasks /End`,
 //!   restart, uninstall, logoff) is TerminateProcess: no console event reaches the daemon (U-108),
-//!   so a stop is never graceful (TD-190).
+//!   so a stop is never graceful (TD-190). The launcher has no console and starts the daemon in its
+//!   own hidden one, so a console control event can't take the launcher down with the daemon; the
+//!   daemon exits 0xC000013A after one, which restarts. A watchdog trigger (every
+//!   [`WATCHDOG_INTERVAL`], `IgnoreNew`) brings a dead launcher back; on a deliberate stop (0, 78)
+//!   the launcher disables the task, and `install` and `restart` enable it again. `status` reports
+//!   whether the daemon process (`logs\daemon.pid`) is running, not only the task's state.
 
 use super::Output;
 use crate::config::{Env, root_dir_from};
@@ -51,6 +56,14 @@ pub const LAUNCHER_PS1: &str = include_str!("../../assets/conductor-launch.ps1")
 
 /// The Scheduled Task's name (in the root folder of this user's tasks).
 pub const TASK_NAME: &str = "conductor-daemon";
+
+/// How often the task's watchdog trigger fires: a no-op while the launcher runs (`IgnoreNew`),
+/// otherwise it starts the launcher again.
+pub const WATCHDOG_INTERVAL: &str = "PT5M";
+
+/// The watchdog trigger's start, in the past and fixed, so the task XML is the same bytes on every
+/// install.
+const WATCHDOG_START: &str = "2026-01-01T00:00:00";
 
 pub const SERVICE_USAGE: &str = "usage: conductor-daemon service install|uninstall|restart|status";
 
@@ -281,6 +294,12 @@ pub fn launcher_ps1_path(root: &str) -> String {
 ///   standard user can register it, and it runs only while they are logged on.
 /// - `ExecutionTimeLimit PT0S`: the default (72 h) would kill the daemon after three days.
 /// - `IgnoreNew`: `/Run` on a running task does nothing.
+/// - A watchdog TimeTrigger repeating every [`WATCHDOG_INTERVAL`] forever, next to the logon
+///   trigger: with `IgnoreNew` it does nothing while the launcher runs, and starts it again if the
+///   launcher died (a console event, a kill). It starts at once after `install`, unlike a
+///   repetition on the logon trigger, and (InteractiveToken) fires only while the user is logged
+///   on. A deliberate stop disables the task (the launcher does it), so the watchdog doesn't
+///   undo it.
 /// - `RestartOnFailure` is only a backstop for PowerShell failing to start: the launcher restarts
 ///   the daemon itself (Task Scheduler can't tell 78 from a crash).
 /// - The host is `powershell.exe -WindowStyle Hidden`, not `conhost.exe --headless`: it is
@@ -310,6 +329,14 @@ pub fn render_task_xml(t: &TaskInputs) -> Result<String, String> {
       <Enabled>true</Enabled>
       <UserId>{sid}</UserId>
     </LogonTrigger>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>{WATCHDOG_INTERVAL}</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>{WATCHDOG_START}</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">
@@ -674,6 +701,10 @@ impl Ctx<'_, '_> {
             ServiceManager::ScheduledTask => {
                 self.schtasks(&["/End"]);
                 self.stop_leftover();
+                let code = self.task_enable();
+                if code != 0 {
+                    return code;
+                }
                 self.task_run()
             }
         }
@@ -729,14 +760,38 @@ impl Ctx<'_, '_> {
                         ),
                     ],
                 );
-                let state = match (r.status, r.stdout.trim()) {
-                    (Some(0), s) if !s.is_empty() => s.to_string(),
-                    _ => "not registered".to_string(),
+                let registered = r.status == Some(0) && !r.stdout.trim().is_empty();
+                let state = if registered {
+                    r.stdout.trim().to_string()
+                } else {
+                    "not registered".to_string()
                 };
                 self.out(&format!("unit: {unit} ({installed})"));
                 self.out(&format!("state: {state}"));
+                let pid = self.daemon_pid_running();
+                let launcher_log = Path::new(root).join("logs").join("launcher.log");
+                match pid {
+                    Some(p) => self.out(&format!("daemon: running (pid {p})")),
+                    None => {
+                        self.out("daemon: not running");
+                        if registered {
+                            self.out(&format!(
+                                "the task is registered but no daemon is running; see {}, then run: conductor-daemon service restart",
+                                launcher_log.display()
+                            ));
+                        }
+                    }
+                }
+                if let Some(last) = std::fs::read_to_string(&launcher_log).ok().and_then(|t| {
+                    t.lines()
+                        .rev()
+                        .find(|l| !l.trim().is_empty())
+                        .map(str::to_string)
+                }) {
+                    self.out(&format!("launcher: {}", last.trim()));
+                }
                 self.out(&format!("logs: {}", task_log_path(root)));
-                if state == "Running" { 0 } else { 3 }
+                if pid.is_some() { 0 } else { 3 }
             }
         }
     }
@@ -803,6 +858,28 @@ impl Ctx<'_, '_> {
             return 1;
         }
         0
+    }
+
+    /// `schtasks /Change /ENABLE`: the launcher disables the task on a deliberate stop (0, 78) so
+    /// its watchdog trigger doesn't undo it; `install` and `restart` are deliberate starts.
+    fn task_enable(&mut self) -> i32 {
+        let r = self.schtasks(&["/Change", "/ENABLE"]);
+        if r.status != Some(0) {
+            self.err(&format!("schtasks /Change failed: {}", failed(&r)));
+            return 1;
+        }
+        0
+    }
+
+    /// The pid in `logs\daemon.pid`, if it is still a running `conductor-daemon.exe`.
+    fn daemon_pid_running(&mut self) -> Option<u32> {
+        let pid_file = Path::new(&self.root).join("logs").join("daemon.pid");
+        let pid = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())?;
+        let filter = format!("PID eq {pid}");
+        let r = self.run("tasklist", &["/FI", &filter, "/FO", "CSV", "/NH"]);
+        (r.status == Some(0) && tasklist_has_daemon(&r.stdout)).then_some(pid)
     }
 
     /// After `/End`: kill the daemon the launcher started if it outlived the launcher, by the pid
@@ -873,6 +950,12 @@ impl Ctx<'_, '_> {
                 return Ok(1);
             }
             self.stop_leftover();
+        } else {
+            // Unchanged and registered: the launcher may have disabled it after a deliberate stop.
+            let code = self.task_enable();
+            if code != 0 {
+                return Ok(code);
+            }
         }
         let code = self.task_run();
         if code != 0 {

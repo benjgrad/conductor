@@ -6,7 +6,8 @@
 //!
 //! The fake daemon is a tiny C# console program compiled with `Add-Type -OutputAssembly` (in
 //! every Windows PowerShell 5.1). Each run appends `CONDUCTOR_SUPERVISED|CONDUCTOR_ROOT|args|
-//! version` to `<fake>\calls.txt` and exits with the next code from `<fake>\codes.txt`; if
+//! version` to `<fake>\calls.txt` and exits with the next code from `<fake>\codes.txt` (a
+//! `sleep:<ms>` entry first sleeps that long, so a test can catch the fake running); if
 //! `<fake>\switch-to.txt` exists it first re-points `daemon\current` there (MR-T14's switch).
 //!
 //! Quarantined (docs/tracking/FLAKY.md): every test here is `#[ignore]`d in the gate and runs
@@ -42,9 +43,16 @@ public static class FakeDaemon {
     }
     string codesFile = Path.Combine(dir, "codes.txt");
     var codes = new List<string>(File.ReadAllLines(codesFile));
+    int sleep = 0;
+    if (codes[0].StartsWith("sleep:")) {
+      sleep = int.Parse(codes[0].Substring(6));
+      codes.RemoveAt(0);
+    }
     int code = int.Parse(codes[0]);
     codes.RemoveAt(0);
     File.WriteAllLines(codesFile, codes.ToArray());
+    if (sleep > 0) System.Threading.Thread.Sleep(sleep);
+    File.AppendAllText(Path.Combine(dir, "done.txt"), code + "\r\n");
     return code;
   }
 }
@@ -69,6 +77,12 @@ fn mklink_junction(link: &Path, target: &Path) {
 /// `<root>` with the launcher in `bin`, versions `v1` and `v2` of the fake daemon, and
 /// `daemon\current` → `v1`.
 fn setup(codes: &[i32]) -> Root {
+    let codes: Vec<String> = codes.iter().map(i32::to_string).collect();
+    setup_with(&codes)
+}
+
+/// [`setup`] with raw `codes.txt` entries (`sleep:<ms>` too).
+fn setup_with(codes: &[String]) -> Root {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("conductor root"); // a space, as under C:\Users\First Last
     let fake = tmp.path().join("fake");
@@ -99,7 +113,6 @@ fn setup(codes: &[i32]) -> Root {
         &root.join("daemon").join("current"),
         &root.join("daemon").join("v1"),
     );
-    let codes: Vec<String> = codes.iter().map(i32::to_string).collect();
     std::fs::write(fake.join("codes.txt"), codes.join("\r\n")).unwrap();
     Root {
         _tmp: tmp,
@@ -108,24 +121,46 @@ fn setup(codes: &[i32]) -> Root {
     }
 }
 
-/// Run the launcher as the task does (no restart delay); its exit code.
+/// The launcher as the task runs it (no restart delay, and no task to disable on a stop).
+fn launcher(r: &Root) -> Command {
+    let mut c = Command::new("powershell.exe");
+    c.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ])
+    .arg(r.root.join("bin").join("conductor-launch.ps1"))
+    .args(["-RestartDelaySeconds", "0", "-NoTask"])
+    .env("FAKE_DIR", &r.fake)
+    .env_remove("CONDUCTOR_SUPERVISED")
+    .env_remove("CONDUCTOR_ROOT");
+    c
+}
+
+/// Run the launcher; its exit code.
 fn launch(r: &Root) -> i32 {
-    let out = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(r.root.join("bin").join("conductor-launch.ps1"))
-        .args(["-RestartDelaySeconds", "0"])
-        .env("FAKE_DIR", &r.fake)
-        .env_remove("CONDUCTOR_SUPERVISED")
-        .env_remove("CONDUCTOR_ROOT")
-        .output()
-        .unwrap();
+    let out = launcher(r).output().unwrap();
     out.status.code().expect("an exit code")
+}
+
+/// The fake's exit codes so far (`done.txt`), in order.
+fn done(r: &Root) -> Vec<String> {
+    std::fs::read_to_string(r.fake.join("done.txt"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Wait (up to 60 s) until `calls.txt` has `n` rows.
+fn wait_for_calls(r: &Root, n: usize) {
+    let t = std::time::Instant::now();
+    while calls(r).len() < n {
+        assert!(t.elapsed().as_secs() < 60, "the fake never started");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// `calls.txt` as (supervised, root, args, version) rows.
@@ -164,10 +199,14 @@ mod launcher_ps1 {
         let logs = r.root.join("logs");
         assert!(!logs.join("daemon.pid").exists());
         let launcher_log = std::fs::read_to_string(logs.join("launcher.log")).unwrap();
-        let restarts: Vec<&str> = launcher_log.lines().collect();
-        assert_eq!(restarts.len(), 2, "{launcher_log}");
-        assert!(restarts[0].contains("daemon exited 75; restarting"));
-        assert!(restarts[1].contains("daemon exited 1; restarting"));
+        let lines: Vec<&str> = launcher_log
+            .lines()
+            .filter(|l| l.contains("daemon exited"))
+            .collect();
+        assert_eq!(lines.len(), 3, "{launcher_log}");
+        assert!(lines[0].contains("daemon exited 75; restarting"));
+        assert!(lines[1].contains("daemon exited 1; restarting"));
+        assert!(lines[2].contains("daemon exited 78; stopping"));
         assert!(logs.join("daemon.log").exists());
         assert!(logs.join("daemon.log.1").exists());
     }
@@ -178,7 +217,84 @@ mod launcher_ps1 {
         let r = setup(&[0]);
         assert_eq!(launch(&r), 0);
         assert_eq!(calls(&r).len(), 1);
-        assert!(!r.root.join("logs").join("launcher.log").exists());
+        let log = std::fs::read_to_string(r.root.join("logs").join("launcher.log")).unwrap();
+        assert!(log.contains("daemon exited 0; stopping"), "{log}");
+        assert!(!log.contains("restarting"), "{log}");
+        assert!(!log.contains("cannot disable"), "{log}"); // -NoTask skips the disable
+    }
+
+    /// PC115: a daemon a console control event stopped exits 0xC000013A, and that restarts.
+    #[test]
+    #[ignore = "flaky: see FLAKY.md"]
+    fn restarts_after_a_console_control_exit() {
+        let r = setup(&[-1073741510, 78]);
+        assert_eq!(launch(&r), 78);
+        assert_eq!(calls(&r).len(), 2);
+        let log = std::fs::read_to_string(r.root.join("logs").join("launcher.log")).unwrap();
+        assert!(
+            log.contains(
+                "daemon exited -1073741510 (0xC000013A, a console control event); restarting"
+            ),
+            "{log}"
+        );
+    }
+
+    /// A launcher that died left its daemon running: the next one supervises it, not a second.
+    #[test]
+    #[ignore = "flaky: see FLAKY.md"]
+    fn adopts_a_running_daemon_from_the_pid_file() {
+        let r = setup_with(&["sleep:4000".to_string(), "78".to_string()]);
+        let exe = r
+            .root
+            .join("daemon")
+            .join("v1")
+            .join("bin")
+            .join("conductor-daemon.exe");
+        let mut daemon = Command::new(&exe)
+            .arg("run")
+            .env("FAKE_DIR", &r.fake)
+            .env("CONDUCTOR_ROOT", &r.root)
+            .spawn()
+            .unwrap();
+        wait_for_calls(&r, 1);
+        let logs = r.root.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("daemon.pid"), daemon.id().to_string()).unwrap();
+        assert_eq!(launch(&r), 78);
+        assert_eq!(calls(&r).len(), 1, "no second daemon");
+        let log = std::fs::read_to_string(logs.join("launcher.log")).unwrap();
+        assert!(
+            log.contains(&format!(
+                "adopting the running daemon (pid {})",
+                daemon.id()
+            )),
+            "{log}"
+        );
+        assert!(log.contains("daemon exited 78; stopping"), "{log}");
+        daemon.wait().unwrap();
+    }
+
+    /// A Ctrl-Break aimed at the launcher's process group doesn't stop it: it has no console.
+    /// Spawns PowerShell on purpose (the script's own console handling is what is under test).
+    #[test]
+    #[ignore = "flaky: see FLAKY.md"]
+    fn the_launcher_survives_a_ctrl_break_to_its_group() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+        use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+        let r = setup_with(&["sleep:4000".to_string(), "78".to_string()]);
+        let mut child = launcher(&r)
+            .creation_flags(CREATE_NEW_PROCESS_GROUP)
+            .spawn()
+            .unwrap();
+        wait_for_calls(&r, 1);
+        // The group id is the launcher's pid. Its result isn't asserted: once the launcher has
+        // left this console, no process here may be in the group any more, which is the point.
+        // SAFETY: a plain Win32 call with no pointers.
+        let _ = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) };
+        let st = child.wait().unwrap();
+        assert_eq!(st.code(), Some(78), "the launcher outlived the event");
+        assert_eq!(done(&r), ["78"], "the daemon ran to its own exit");
     }
 
     #[test]

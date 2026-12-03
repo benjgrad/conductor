@@ -2,10 +2,12 @@
 //! 'SIGTERM')` and `watchSighup`).
 //!
 //! - POSIX: SIGINT and SIGTERM stop the daemon; SIGHUP rescans the inventory (M2-T10).
-//! - Windows: Ctrl-C and the console closing stop it; Ctrl-Break rescans (MW-T09's twin of SIGHUP,
-//!   next to `conductor-daemon rescan`). A Scheduled Task stop (`schtasks /End`, `service
-//!   restart|uninstall`, logoff) is TerminateProcess and sends no console event (U-108), so the
-//!   daemon gets no chance to drain there (TD-190; `commands/service.rs`).
+//! - Windows: Ctrl-C and the console closing stop it, with [`EXIT_CONSOLE_CONTROL`] rather than 0,
+//!   so the Scheduled Task's launcher restarts it (a console event is not a deliberate stop);
+//!   Ctrl-Break rescans (MW-T09's twin of SIGHUP, next to `conductor-daemon rescan`). A Scheduled
+//!   Task stop (`schtasks /End`, `service restart|uninstall`, logoff) is TerminateProcess and sends
+//!   no console event (U-108), so the daemon gets no chance to drain there (TD-190;
+//!   `commands/service.rs`).
 
 use tokio::sync::mpsc;
 
@@ -14,9 +16,16 @@ use tokio::sync::mpsc;
 pub enum DaemonSignal {
     /// Stop gracefully and exit 0.
     Shutdown,
+    /// A console control event (Windows Ctrl-C or console close): stop gracefully and exit
+    /// [`EXIT_CONSOLE_CONTROL`], which the launcher restarts (`assets/conductor-launch.ps1`).
+    ConsoleStop,
     /// Rescan the inventory now.
     Rescan,
 }
+
+/// `STATUS_CONTROL_C_EXIT` (0xC000013A, -1073741510): what Windows reports for a process a console
+/// control event ended, and what `run` exits with after [`DaemonSignal::ConsoleStop`].
+pub const EXIT_CONSOLE_CONTROL: i32 = 0xC000_013Au32 as i32;
 
 /// Start listening; every signal arrives on the returned channel. Needs a tokio runtime.
 pub fn daemon_signals() -> std::io::Result<mpsc::UnboundedReceiver<DaemonSignal>> {
@@ -64,7 +73,7 @@ mod imp {
         let t = tx.clone();
         tokio::spawn(async move {
             while c.recv().await.is_some() {
-                if t.send(DaemonSignal::Shutdown).is_err() {
+                if t.send(DaemonSignal::ConsoleStop).is_err() {
                     break;
                 }
             }
@@ -72,7 +81,7 @@ mod imp {
         let t = tx.clone();
         tokio::spawn(async move {
             while close.recv().await.is_some() {
-                if t.send(DaemonSignal::Shutdown).is_err() {
+                if t.send(DaemonSignal::ConsoleStop).is_err() {
                     break;
                 }
             }
@@ -85,5 +94,13 @@ mod imp {
             }
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_console_exit_code_is_status_control_c_exit() {
+        assert_eq!(super::EXIT_CONSOLE_CONTROL, -1_073_741_510);
     }
 }

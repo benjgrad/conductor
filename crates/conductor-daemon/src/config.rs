@@ -509,16 +509,48 @@ pub fn root_dir_from(env: &Env, home: &Path) -> PathBuf {
     }
 }
 
-/// The daemon version: the crate version, plus `+<sha>` from [`pick_build_sha`].
+/// The daemon version, [`version_string`] of the crate version, the build number baked in at
+/// compile time ([`pick_build_number`]) and the sha from [`pick_build_sha`]. A CI build is
+/// `<major>.<minor>.<commit count>+<sha7>`; a build without a number keeps `<crate version>[+sha]`.
 pub fn daemon_version(env: &Env) -> String {
-    let v = env!("CARGO_PKG_VERSION");
-    match pick_build_sha(
-        raw(env, "CONDUCTOR_BUILD_SHA"),
-        option_env!("CONDUCTOR_BUILD_SHA"),
-    ) {
-        Some(sha) => format!("{v}+{sha}"),
-        None => v.to_string(),
+    version_string(
+        env!("CARGO_PKG_VERSION"),
+        pick_build_number(option_env!("CONDUCTOR_BUILD_NUMBER")),
+        pick_build_sha(
+            raw(env, "CONDUCTOR_BUILD_SHA"),
+            option_env!("CONDUCTOR_BUILD_SHA"),
+        ),
+    )
+}
+
+/// `<major>.<minor>.<number>` of `base` when there is a build number (the patch, and any
+/// prerelease or build of `base`, are replaced by it), else `base`; then `+<sha>` if any.
+/// `package-daemon.sh` builds the same string for the tarball name.
+pub fn version_string(base: &str, number: Option<&str>, sha: Option<&str>) -> String {
+    let core = match number {
+        Some(n) => {
+            let plain = base.split(['-', '+']).next().unwrap_or(base);
+            let mut parts = plain.split('.');
+            let major = parts.next().unwrap_or("0");
+            let minor = parts.next().unwrap_or("0");
+            format!("{major}.{minor}.{n}")
+        }
+        None => base.to_string(),
+    };
+    match sha {
+        Some(sha) => format!("{core}+{sha}"),
+        None => core,
     }
+}
+
+/// The build number baked in at compile time (`CONDUCTOR_BUILD_NUMBER`, the commit count CI and
+/// `build-daemon-dist.sh` pass). It counts only as a semver numeric identifier: 1 to 10 ASCII
+/// digits with no leading zero. There is no runtime override, unlike the sha.
+pub fn pick_build_number(baked: Option<&str>) -> Option<&str> {
+    let n = baked?.trim();
+    let ok =
+        (1..=10).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) && !n.starts_with('0');
+    ok.then_some(n)
 }
 
 /// The build sha: `CONDUCTOR_BUILD_SHA` at runtime, as the TS daemon read it, else the one baked in
@@ -947,7 +979,12 @@ mod tests {
             load(&[("CONDUCTOR_BUILD_SHA", "3b18e51")])
                 .unwrap()
                 .daemon_version,
-            format!("{plain}+3b18e51")
+            // A build with CONDUCTOR_BUILD_NUMBER baked in puts it in the patch.
+            version_string(
+                plain,
+                pick_build_number(option_env!("CONDUCTOR_BUILD_NUMBER")),
+                Some("3b18e51")
+            )
         );
     }
 
@@ -967,6 +1004,40 @@ mod tests {
         assert_eq!(pick_build_sha(None, Some("")), None);
         assert_eq!(pick_build_sha(None, Some("ab$cd")), None);
         assert_eq!(pick_build_sha(None, None), None);
+    }
+
+    #[test]
+    fn version_string_puts_the_build_number_in_the_patch() {
+        for (base, number, sha, want) in [
+            ("0.0.0", Some("4123"), Some("abc1234"), "0.0.4123+abc1234"),
+            ("1.2.3", Some("7"), None, "1.2.7"),
+            ("0.0.0", None, Some("abc1234"), "0.0.0+abc1234"),
+            ("0.0.0", None, None, "0.0.0"),
+            (
+                "1.2.3-rc.1+meta",
+                Some("40"),
+                Some("fff0000"),
+                "1.2.40+fff0000",
+            ),
+            ("1.2.3-rc.1", None, None, "1.2.3-rc.1"),
+        ] {
+            assert_eq!(
+                version_string(base, number, sha),
+                want,
+                "{base} {number:?} {sha:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_number_is_a_semver_numeric_identifier() {
+        assert_eq!(pick_build_number(Some("4123")), Some("4123"));
+        assert_eq!(pick_build_number(Some(" 42\n")), Some("42"));
+        assert_eq!(pick_build_number(Some("1234567890")), Some("1234567890"));
+        for bad in ["", "0", "007", "12a", "-1", "12345678901", "1.2"] {
+            assert_eq!(pick_build_number(Some(bad)), None, "{bad:?}");
+        }
+        assert_eq!(pick_build_number(None), None);
     }
 
     // ------------------------------------------------------------------------- extra cases

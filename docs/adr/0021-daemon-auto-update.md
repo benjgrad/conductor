@@ -59,6 +59,11 @@ Two additions, neither a reversal:
 - **The switch is gated on the launcher.** A daemon switches `current` only when it is supervised (`CONDUCTOR_SUPERVISED`) **and** the installed `<root>/bin/conductor-launch` (or `conductor-launch.ps1`) contains the line `# conductor-launch: trial-v1`. Machines installed before MR-T14 have M2-T18's plain launcher, which can't roll back; switching there could leave a machine on a bad build with no one at it. They stage the build and log that re-running the install command enables automatic updates (install.sh writes the new launcher from the tarball). This keeps "rollback logic must not live in the code being rolled back": the daemon only checks that the launcher it depends on is there.
 - **Windows (U-114)**: the launcher is `conductor-launch.ps1`, the Scheduled Task's script, with the same trial and rollback logic as the sh one. `current` is a junction, removed and re-made (not atomic, TD-218); if making the new one fails, the old one is put back.
 
+### Amendment 2026-12-03 (ordered build numbers)
+Every commit already had its own daemon version (`0.0.0+<sha>`), but nothing ordered them. A CI build is now **`<major>.<minor>.<build number>+<sha7>`**: major.minor from the Cargo workspace version, the build number the built commit's `git rev-list --count HEAD`, baked in at compile time as `CONDUCTOR_BUILD_NUMBER` (`daemon-dist.yml` checks out full history; `package-daemon.sh` and `build-daemon-dist.sh` never count from a shallow clone). A build without a number keeps `<workspace version>[+<sha>]`, so it sorts below every CI build.
+
+The update trigger does not change meaning: `isOutdated` treats **any build other than the served one at the same major.minor** as outdated, an older *or a newer* build number alike, so a rollback deploy (`workflow_dispatch` with an older sha) still rolls every daemon back. Only a daemon with a higher major.minor (a dev build) is left alone, as before. The number makes versions readable and comparable (how far behind a machine is); it is not used to refuse a served build.
+
 ## Alternatives considered
 | Option | Why not |
 |---|---|

@@ -114,6 +114,13 @@ describe('isOutdated', () => {
     ['0.1.0', '0.1.0+abc', true],
     ['0.1.0+abc', '0.1.0', false],
     ['garbage', '0.1.0+abc', true],
+    // Build numbers (the commit count) in the patch: any other build at the same major.minor.
+    ['0.0.118+def', '0.0.120+abc', true], // behind
+    ['0.0.120+abc', '0.0.118+def', true], // served rolled back: the daemon follows
+    ['0.0.0+abc', '0.0.120+def', true], // an unnumbered dev build
+    ['0.0.120+abc', '0.0.120+abc', false],
+    ['0.1.0+abc', '0.0.120+def', false], // a higher major.minor: a dev build
+    ['0.0.500+def', '0.1.120+abc', true], // a lower minor, whatever the number
   ] as const)('daemon %s, served %s → %s', (daemon, served, want) => {
     expect(isOutdated(daemon, served)).toBe(want);
   });

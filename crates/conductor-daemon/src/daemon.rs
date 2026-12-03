@@ -103,7 +103,8 @@ use crate::system_prompt::build_append_system_prompt;
 use crate::workspace::{EnsureWorktree, Workspace, WorkspaceOptions, inventory_digest};
 use crate::ws_client::{ReconnectingWs, WsClientOptions, WsHandlers};
 
-/// The crate version (without CONDUCTOR_BUILD_SHA); `register` sends `config.daemon_version`.
+/// The crate version (without CONDUCTOR_BUILD_NUMBER or CONDUCTOR_BUILD_SHA); `register` sends
+/// `config.daemon_version` (`config::daemon_version`).
 pub const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// U-028 (ADR-0005 addendum): the one user message sent when a turn ends with neither

@@ -215,7 +215,10 @@ export const RegisterPayloadSchema = z.object({
   budget_mem_mb: z.number().int().nonnegative(),
   max_sessions: z.number().int().nonnegative(),
   max_concurrent_builds: z.number().int().positive(),
-  /** The daemon package version (+ `CONDUCTOR_BUILD_SHA` when set). */
+  /**
+   * The daemon version: the package version (a CI build's patch is its build number, the commit
+   * count), + `CONDUCTOR_BUILD_SHA` when set.
+   */
   daemon_version: z.string(),
   claude_code_version: z.string().nullable(),
   /**

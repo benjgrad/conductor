@@ -223,17 +223,24 @@ export function servedVersion(dist: DaemonDist | null): string | null {
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+([0-9A-Za-z.-]+))?$/;
 
 /**
- * Whether a machine's `daemon_version` is behind the served build. Pure; versions are
- * `<semver>[+<sha>]` (the daemon's `daemonVersion()`).
+ * Whether a machine's `daemon_version` should move to the served build. Pure; versions are
+ * `<major>.<minor>.<build number>+<sha>` for a CI build (the build number is the commit count, so
+ * builds are ordered), `<semver>[+<sha>]` otherwise (the daemon's `daemon_version`). Any build at
+ * the same major.minor other than the served one is outdated, a newer build number included: a
+ * rollback deploy of an older commit reaches every daemon. Only a higher major.minor (a dev
+ * build) is left alone.
  *
  * | served          | daemon          | outdated |
  * |-----------------|-----------------|----------|
  * | null            | anything        | false (nothing to upgrade to) |
  * | v               | v               | false    |
  * | v               | null / ''       | true     |
- * | 0.2.0+abc       | 0.1.0+abc       | true (lower base) |
- * | 0.1.0+abc       | 0.2.0+def       | false (a newer daemon, e.g. dev) |
- * | 0.1.0+abc       | 0.1.0+def       | true (same base, another build) |
+ * | 0.0.120+def     | 0.0.118+abc     | true (an older build) |
+ * | 0.0.118+abc     | 0.0.120+def     | true (served rolled back) |
+ * | 0.0.120+def     | 0.0.0+abc       | true (an unnumbered dev build) |
+ * | 0.2.0+abc       | 0.1.0+abc       | true (lower major.minor) |
+ * | 0.1.0+abc       | 0.2.0+def       | false (a higher major.minor, e.g. dev) |
+ * | 0.1.0+abc       | 0.1.0+def       | true (same number, another build) |
  * | 0.1.0+abc       | 0.1.0           | true (not the served build) |
  * | 0.1.0           | 0.1.0+abc       | false    |
  * | unparseable     | different       | true     |
@@ -244,10 +251,11 @@ export function isOutdated(daemon: string | null | undefined, served: string | n
   const s = SEMVER_RE.exec(served);
   const d = SEMVER_RE.exec(daemon);
   if (!s || !d) return true;
-  for (let i = 1; i <= 3; i++) {
+  for (let i = 1; i <= 2; i++) {
     const diff = Number(d[i]) - Number(s[i]);
     if (diff !== 0) return diff < 0;
   }
+  if (Number(d[3]) !== Number(s[3])) return true;
   const servedSha = s[4];
   const daemonSha = d[4];
   if (servedSha === undefined) return false;

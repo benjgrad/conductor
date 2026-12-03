@@ -5,10 +5,16 @@
 #   packages/orchestrator/scripts/package-daemon.sh [--verify] <target> <binary> <out-dir>
 #
 # Writes <out-dir>/conductor-daemon-<version>-<target>.tgz and its .tgz.sha256 (`<hex>  <file>`).
-# <version> is the Cargo workspace version plus `+<sha>`, the daemon's own `--version` form: the
-# sha is CONDUCTOR_BUILD_SHA, else `git rev-parse --short=7 HEAD`, cut to 7 characters; empty or
-# `unknown` means none. The binary must have been built with the same CONDUCTOR_BUILD_SHA in its
-# environment (it bakes the sha in; config.rs `daemon_version`). Inside the tarball:
+# <version> is the daemon's own `--version` form (config.rs `daemon_version`):
+#   <major>.<minor>.<build number>+<sha>   with a build number (every CI build)
+#   <workspace version>+<sha>              without one
+# where major.minor come from the Cargo workspace version. The sha is CONDUCTOR_BUILD_SHA, else
+# `git rev-parse --short=7 HEAD`, cut to 7 characters; empty or `unknown` means none. The build
+# number is CONDUCTOR_BUILD_NUMBER (a positive integer without leading zeros: CI passes the commit
+# count, `git rev-list --count HEAD`), else, only when the sha also comes from git and the clone
+# isn't shallow (a shallow clone counts wrong), that count of HEAD; empty means none. The binary
+# must have been built with the same CONDUCTOR_BUILD_SHA and CONDUCTOR_BUILD_NUMBER in its
+# environment (it bakes both in). Inside the tarball:
 #   bin/conductor-daemon            the binary (Windows: bin/conductor-daemon.exe, plus
 #                                   bin/conductor-daemon.cmd, assets/conductor-daemon.cmd, CRLF)
 #   assets/conductor-launch.sh      the launcher install.sh copies to <root>/bin (ADR-0021 §3)
@@ -42,13 +48,27 @@ repo="$(cd "$pkg_dir/../.." && pwd)"
 base="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$repo/Cargo.toml" | head -1)"
 [[ -n "$base" ]] || die "no [workspace.package] version in $repo/Cargo.toml"
 sha="${CONDUCTOR_BUILD_SHA-}"
+number="${CONDUCTOR_BUILD_NUMBER-}"
 if [[ -z "$sha" ]]; then
   sha="$(git -C "$repo" rev-parse --short=7 HEAD 2>/dev/null || true)"
+  # The count of the same commit the sha names; never from a shallow clone or another commit.
+  if [[ -z "${CONDUCTOR_BUILD_NUMBER+x}" && -n "$sha" &&
+    "$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null || true)" == false ]]; then
+    number="$(git -C "$repo" rev-list --count HEAD 2>/dev/null || true)"
+  fi
 fi
 [[ "$sha" == unknown ]] && sha=""
 sha="${sha:0:7}"
 [[ -z "$sha" || "$sha" =~ ^[0-9A-Za-z]+$ ]] || die "CONDUCTOR_BUILD_SHA=$sha is not alphanumeric"
-version="$base${sha:++$sha}"
+[[ -z "$number" || "$number" =~ ^[1-9][0-9]{0,9}$ ]] ||
+  die "CONDUCTOR_BUILD_NUMBER=$number is not a positive integer without leading zeros"
+core="$base"
+if [[ -n "$number" ]]; then
+  # major.minor of the workspace version; the build number is the patch.
+  [[ "$base" =~ ^([0-9]+)\.([0-9]+)\. ]] || die "workspace version '$base' has no major.minor"
+  core="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$number"
+fi
+version="$core${sha:++$sha}"
 # DAEMON_VERSION_RE and DAEMON_TARBALL_RE.
 [[ "$version" =~ ^[0-9A-Za-z.+-]{1,64}$ ]] || die "bad version '$version'"
 file="conductor-daemon-$version-$target.tgz"
@@ -101,7 +121,7 @@ if [[ "$verify" == 1 ]]; then
   got="${got%$'\r'}"
   [[ "$got" == "$version" ]] || {
     rm -f "$tmp_out"
-    die "bin/$exe --version printed '$got', not '$version' (was it built with CONDUCTOR_BUILD_SHA=$sha?)"
+    die "bin/$exe --version printed '$got', not '$version' (was it built with CONDUCTOR_BUILD_SHA=$sha and CONDUCTOR_BUILD_NUMBER=$number?)"
   }
 fi
 

@@ -40,9 +40,11 @@ describe.skipIf(!runnable)('package-daemon.sh', () => {
   });
   afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-  const pack = (args: string[], sha = 'abc1234def') =>
+  // An explicit sha and no build number, unless one is given: the version is then
+  // `<workspace version>+<sha>`, whatever the environment the tests run in.
+  const pack = (args: string[], sha = 'abc1234def', number = '') =>
     spawnSync('bash', [script, ...args], {
-      env: { ...process.env, CONDUCTOR_BUILD_SHA: sha },
+      env: { ...process.env, CONDUCTOR_BUILD_SHA: sha, CONDUCTOR_BUILD_NUMBER: number },
       encoding: 'utf8',
     });
   const unpack = (tgz: string) => {
@@ -110,6 +112,40 @@ describe.skipIf(!runnable)('package-daemon.sh', () => {
       `conductor-daemon-${v('aaaaaaa')}-aarch64-apple-darwin.tgz`,
       `conductor-daemon-${v('bbbbbbb')}-x86_64-unknown-linux-gnu.tgz`,
     ]);
+  });
+
+  it('puts CONDUCTOR_BUILD_NUMBER in the patch: <major>.<minor>.<number>+<sha>', () => {
+    const [major, minor] = workspaceVersion.split('.');
+    const numbered = `${major}.${minor}.4123+abc1234`;
+    const bin = join(work, 'conductor-daemon-numbered');
+    writeFileSync(bin, `#!/bin/sh\necho '${numbered}'\n`);
+    chmodSync(bin, 0o755);
+    const out = join(work, 'out-numbered');
+    const r = pack(['--verify', 'x86_64-unknown-linux-gnu', bin, out], 'abc1234', '4123');
+    expect(r.status, r.stderr).toBe(0);
+    const file = `conductor-daemon-${numbered}-x86_64-unknown-linux-gnu.tgz`;
+    expect(readdirSync(out).sort()).toEqual([file, `${file}.sha256`]);
+    expect(readFileSync(join(unpack(join(out, file)), 'VERSION'), 'utf8')).toBe(`${numbered}\n`);
+    expect(findDaemonDist(out)?.version).toBe(numbered);
+    // A binary built without the number fails --verify, naming both variables.
+    const mismatch = pack(
+      ['--verify', 'x86_64-unknown-linux-gnu', fakeBin, out],
+      'abc1234',
+      '4123',
+    );
+    expect(mismatch.status).not.toBe(0);
+    expect(mismatch.stderr).toMatch(/CONDUCTOR_BUILD_NUMBER=4123/);
+  });
+
+  it('refuses a malformed build number', () => {
+    const out = join(work, 'out-bad-number');
+    for (const number of ['0123', '0', '12a', '-5', '12345678901']) {
+      const r = pack(['x86_64-unknown-linux-gnu', fakeBin, out], 'abc1234', number);
+      expect(r.status, number).toBe(2);
+      expect(r.stderr).toMatch(/CONDUCTOR_BUILD_NUMBER=.* is not a positive integer/);
+    }
+    mkdirSync(out, { recursive: true });
+    expect(readdirSync(out)).toEqual([]);
   });
 
   it('refuses a bad target, a bad sha, a missing binary, and a --version mismatch', () => {

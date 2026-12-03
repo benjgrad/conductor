@@ -81,6 +81,12 @@ don = dist.get(True, dist.get("on"))
 print("dist_triggers=" + ",".join(sorted(don)))
 print("dist_targets=" + ",".join(sorted(m["target"] for m in dist["jobs"]["build"]["strategy"]["matrix"]["include"])))
 print("dist_self_hosted=" + str("self-hosted" in yaml.safe_dump(dist)))
+bsteps = dist["jobs"]["build"]["steps"]
+co = next(s for s in bsteps if "actions/checkout" in s.get("uses", ""))
+print("dist_fetch_depth=" + str(co.get("with", {}).get("fetch-depth")))
+num = lambda name: next(s for s in bsteps if s.get("name") == name).get("env", {}).get("CONDUCTOR_BUILD_NUMBER")
+print("dist_number_build=" + str(num("cargo build --release")))
+print("dist_number_package=" + str(num("package")))
 PY
 )"
   fact() { sed -n "s/^$1=//p" <<<"$facts"; }
@@ -101,6 +107,11 @@ PY
   check "daemon-dist.yml builds the five targets" test "$(fact dist_targets)" = \
     'aarch64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-apple-darwin,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu'
   check "daemon-dist.yml never runs on a self-hosted runner" test "$(fact dist_self_hosted)" = 'False'
+  check "daemon-dist.yml checks out full history (the build number counts commits)" \
+    test "$(fact dist_fetch_depth)" = '0'
+  check "the build and the package get the same CONDUCTOR_BUILD_NUMBER" \
+    test "$(fact dist_number_build)" = '${{ steps.sha.outputs.number }}' -a \
+    "$(fact dist_number_package)" = '${{ steps.sha.outputs.number }}'
   check "deploy on a push" has "$(fact deploy_if)" "github\.event_name == 'push'"
   check "deploy on a dispatch (rollback, drill)" has "$(fact deploy_if)" "github\.event_name == 'workflow_dispatch'"
   check "never deploys a pull_request" lacks "$(fact deploy_if)" 'pull_request'

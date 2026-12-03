@@ -3,7 +3,9 @@
 //! CLI driver, the daemon core, and signals.
 //!
 //! Exits (10-contracts §Daemon auto-update, ADR-0021 §2.4):
-//! - 0 after SIGINT/SIGTERM (Ctrl-C / console close on Windows);
+//! - 0 after SIGINT/SIGTERM;
+//! - 0xC000013A (`EXIT_CONSOLE_CONTROL`, -1073741510) after Ctrl-C or the console closing on
+//!   Windows, so the Scheduled Task's launcher restarts it (a console event isn't a deliberate stop);
 //! - 78 (`EXIT_FATAL_AUTH`) when the link is revoked, unauthorized or the protocol is too old, so
 //!   the service units don't restart-loop (TD-119); under launchd the job also boots itself out;
 //! - 75 (`EXIT_RESTART_FOR_UPDATE`) when the daemon switched `current` to a new version after
@@ -21,7 +23,7 @@ use crate::config::{DaemonConfig, Env, load_config, machine_facts_with_git_ident
 use crate::credential::credential_path;
 use crate::daemon::{Daemon, DaemonOptions};
 use crate::inventory::report::ScanFn;
-use crate::platform::signals::DaemonSignal;
+use crate::platform::signals::{DaemonSignal, EXIT_CONSOLE_CONTROL};
 use crate::platform::{CliOptions, exec_file_cli, native_exe_problem};
 use crate::sysinfo::SysInfo;
 use crate::ws_client::fatal_exit_code;
@@ -254,6 +256,7 @@ pub async fn run_daemon(env: &Env, mut deps: RunDeps) -> i32 {
                 Some(DaemonSignal::Rescan) => daemon.rescan_inventory().await,
                 // A closed channel: nothing can stop us any more, so stop now.
                 Some(DaemonSignal::Shutdown) | None => break 0,
+                Some(DaemonSignal::ConsoleStop) => break EXIT_CONSOLE_CONTROL,
             },
             Some(()) = restart_rx.recv() => {
                 log("restarting for an update (exit 75)");

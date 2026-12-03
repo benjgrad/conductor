@@ -555,6 +555,13 @@ fn the_task_runs_the_ps1_launcher_hidden_at_this_users_logon_without_a_time_limi
     assert!(x.contains(&format!(
         "<LogonTrigger>\n      <Enabled>true</Enabled>\n      <UserId>{SID}</UserId>\n    </LogonTrigger>"
     )));
+    // The watchdog: next to the logon trigger, repeating forever from a fixed past start, so a
+    // dead launcher comes back and a reinstall writes the same bytes.
+    assert!(x.contains(
+        "    </LogonTrigger>\n    <TimeTrigger>\n      <Repetition>\n        <Interval>PT5M</Interval>\n        <StopAtDurationEnd>false</StopAtDurationEnd>\n      </Repetition>\n      <StartBoundary>2026-01-01T00:00:00</StartBoundary>\n      <Enabled>true</Enabled>\n    </TimeTrigger>\n  </Triggers>"
+    ));
+    assert!(!x.contains("<Duration>"));
+    assert_eq!(render_task_xml(&task_inputs()).unwrap(), x);
     assert!(x.contains(&format!(
         "<UserId>{SID}</UserId>\n      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>LeastPrivilege</RunLevel>"
     )));
@@ -619,12 +626,26 @@ fn the_ps1_launcher_supervises_by_exit_code_and_follows_current() {
     assert!(LAUNCHER_PS1.contains("$env:CONDUCTOR_ROOT = $root"));
     assert!(LAUNCHER_PS1.contains("$root = Split-Path -Parent $PSScriptRoot"));
     assert!(LAUNCHER_PS1.contains("if ($code -eq 0 -or $code -eq 78) {"));
+    // A deliberate stop disables the task, so its watchdog trigger doesn't undo it.
+    assert!(LAUNCHER_PS1.contains("& schtasks.exe /Change /TN $TaskName /DISABLE"));
+    // A console control event restarts, and says so.
+    assert!(LAUNCHER_PS1.contains("if ($code -eq -1073741510) {"));
+    assert!(LAUNCHER_PS1.contains("0xC000013A, a console control event"));
+    // No shared console: the launcher detaches, the daemon gets its own hidden one.
+    assert!(LAUNCHER_PS1.contains("[ConductorLaunch.Native]::FreeConsole()"));
+    assert!(!LAUNCHER_PS1.contains("-NoNewWindow"));
+    assert!(LAUNCHER_PS1.contains(
+        "Start-Process -FilePath $exe -ArgumentList 'run' -WindowStyle Hidden -PassThru"
+    ));
     // daemon\current is resolved inside the loop, so a switched junction takes effect (MR-T14).
     let lp = LAUNCHER_PS1.find("while ($true) {").unwrap();
     let cur = LAUNCHER_PS1
         .find("Join-Path $root 'daemon\\current\\bin\\conductor-daemon.exe'")
         .unwrap();
     assert!(cur > lp);
+    // A daemon a dead launcher left running is adopted before the first start.
+    let adopt = LAUNCHER_PS1.find("try { $adopted = Adopt }").unwrap();
+    assert!(adopt < lp);
 }
 
 #[test]
@@ -667,6 +688,8 @@ fn task_install_registers_and_runs_a_second_install_changes_nothing() {
         f.ctl.calls[n..].to_vec(),
         vec![
             format!("schtasks /Query /TN {TASK_NAME}"),
+            // The launcher may have disabled the task after a deliberate stop.
+            format!("schtasks /Change /TN {TASK_NAME} /ENABLE"),
             format!("schtasks /Run /TN {TASK_NAME}"),
         ]
     );
@@ -701,19 +724,62 @@ fn task_restart_status_and_uninstall_never_elevate() {
         f.ctl.calls[n..].to_vec(),
         vec![
             format!("schtasks /End /TN {TASK_NAME}"),
+            format!("schtasks /Change /TN {TASK_NAME} /ENABLE"),
             format!("schtasks /Run /TN {TASK_NAME}"),
         ]
     );
+    let pid_file = f.root.join("logs").join("daemon.pid");
+    std::fs::write(&pid_file, "4242").unwrap();
+    f.ctl.tasklist = "\"conductor-daemon.exe\",\"4242\",\"Console\",\"1\",\"20,000 K\"\r\n".into();
     f.ctl.task_state = "Running".into();
+    f.io = CapturedOutput::default();
     assert_eq!(f.service(m, &["status"]), 0);
     let out = f.io.out.join("\n");
     assert!(out.contains("state: Running"), "{out}");
+    assert!(out.contains("daemon: running (pid 4242)"), "{out}");
+    assert!(!out.contains("no daemon is running"), "{out}");
     assert!(out.contains(&f.unit_file(ServiceManager::ScheduledTask)));
     assert!(f.ctl.calls.contains(&format!(
         "powershell.exe -NoProfile -NonInteractive -Command (Get-ScheduledTask -TaskName '{TASK_NAME}' -ErrorAction Stop).State"
     )));
-    f.ctl.task_state = "Ready".into();
+    assert!(
+        f.ctl
+            .calls
+            .ends_with(&["tasklist /FI PID eq 4242 /FO CSV /NH".to_string()])
+    );
+
+    // The task runs (the launcher is in its restart delay), but the pid is no longer the daemon.
+    f.ctl.tasklist = "\"notepad.exe\",\"4242\",\"Console\",\"1\",\"9,000 K\"\r\n".into();
+    f.io = CapturedOutput::default();
     assert_eq!(f.service(m, &["status"]), 3);
+    assert!(f.io.out.join("\n").contains("daemon: not running"));
+
+    // PC115: the task is registered (Ready) but nothing runs; status says so, with the last
+    // launcher line.
+    std::fs::remove_file(&pid_file).unwrap();
+    std::fs::write(
+        f.root.join("logs").join("launcher.log"),
+        "[conductor-launch] 2026-12-03T14:00:00Z daemon exited 1; restarting in 5s\r\n\
+         [conductor-launch] 2026-12-03T14:50:00Z daemon exited 78; stopping\r\n\r\n",
+    )
+    .unwrap();
+    f.ctl.task_state = "Ready".into();
+    f.io = CapturedOutput::default();
+    assert_eq!(f.service(m, &["status"]), 3);
+    let out = f.io.out.join("\n");
+    assert!(out.contains("state: Ready"), "{out}");
+    assert!(out.contains("daemon: not running"), "{out}");
+    assert!(
+        out.contains("the task is registered but no daemon is running; see ")
+            && out.contains("launcher.log, then run: conductor-daemon service restart"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "launcher: [conductor-launch] 2026-12-03T14:50:00Z daemon exited 78; stopping"
+        ),
+        "{out}"
+    );
 
     assert_eq!(f.service(m, &["uninstall"]), 0);
     assert!(!Path::new(&f.unit_file(ServiceManager::ScheduledTask)).exists());
@@ -761,6 +827,7 @@ fn task_stop_kills_a_leftover_daemon_only_when_the_pid_is_still_ours() {
             format!("schtasks /End /TN {TASK_NAME}"),
             "tasklist /FI PID eq 4242 /FO CSV /NH".to_string(),
             "taskkill /PID 4242 /T /F".to_string(),
+            format!("schtasks /Change /TN {TASK_NAME} /ENABLE"),
             format!("schtasks /Run /TN {TASK_NAME}"),
         ]
     );

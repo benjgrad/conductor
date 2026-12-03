@@ -254,6 +254,14 @@ async fn shutdown_stops_the_daemon_and_exits_0() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_console_control_event_stops_with_status_control_c_exit_so_the_launcher_restarts() {
+    let r = Run::start(&[("CONDUCTOR_SUPERVISED", "schtasks")], None, None).await;
+    r.registered().await;
+    r.signals.send(DaemonSignal::ConsoleStop).unwrap();
+    assert_eq!(r.exit_code().await, -1_073_741_510);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_revoked_link_exits_78_and_boots_the_launchd_job_out() {
     let r = Run::start(&[("CONDUCTOR_SUPERVISED", "launchd")], None, Some(501)).await;
     r.registered().await;

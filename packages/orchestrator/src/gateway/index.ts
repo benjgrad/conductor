@@ -52,6 +52,7 @@ import {
   SKIP_PERMISSIONS_MESSAGE,
   sendDecision,
 } from '../permissions/store.js';
+import { reconcileOnReconnect } from './reconcile.js';
 import { claimWork, LEASE_INTERVAL } from './claim.js';
 import { handleAssistantResult, onAssistantJobAck } from '../advisor/insights.js';
 import { authenticateMachine } from './auth.js';
@@ -155,6 +156,11 @@ interface Conn {
   owned: Map<string, number>;
   /** The last `no_work` reason logged for this connection (M2-T36: log only on a change). */
   lastNoWork: string | null;
+  /**
+   * The registered machine's sessions were compared with its first heartbeat (reconnect
+   * reconciliation, `gateway/reconcile.ts`). Reset by each `register`.
+   */
+  reconciled: boolean;
 }
 
 interface TranscriptWaiter {
@@ -336,6 +342,7 @@ class Gateway implements DaemonGateway {
       closing: false,
       owned: new Map(),
       lastNoWork: null,
+      reconciled: false,
     };
     this.conns.add(conn);
     ws.on('message', (data: RawData, isBinary: boolean) => {
@@ -683,6 +690,7 @@ class Gateway implements DaemonGateway {
     }
     conn.machineId = p.machine_id;
     conn.protocolVersion = protocolVersion;
+    conn.reconciled = false;
     conn.scope = {
       account_id: conn.accountId,
       actor: { kind: 'machine', machine_id: p.machine_id },
@@ -712,14 +720,16 @@ class Gateway implements DaemonGateway {
     const p = msg.payload;
     const ids = p.sessions.map((s) => s.session_id);
     const tokens = p.sessions.map((s) => String(s.fencing_token));
-    const { stale, held } = await withTransaction(this.db, async (tx) => {
+    const { stale, held, machine } = await withTransaction(this.db, async (tx) => {
       // M2-T09b: a revoked machine never comes back online, and renews no lease.
-      const m = await tx.query(
+      const m = await tx.query<{ name: string | null; hostname: string; account_id: string }>(
         `UPDATE machine SET cpu_free = $2, mem_free_mb = $3, disk_free_mb = $4,
                 last_heartbeat_at = now(), status = 'online', updated_at = now()
-          WHERE id = $1 AND revoked_at IS NULL`,
+          WHERE id = $1 AND revoked_at IS NULL
+          RETURNING name, hostname, account_id`,
         [machineId, Math.floor(p.cpu_free), p.mem_free_mb, p.disk_free_mb],
       );
+      const machine = m.rows[0] ?? null;
       // 07 §Worktree cleanup: the disk and the last cleanup pass (a newer daemon only).
       if (m.rowCount !== 0 && p.disk !== undefined) {
         await tx.query(
@@ -732,7 +742,7 @@ class Gateway implements DaemonGateway {
           ],
         );
       }
-      if (m.rowCount === 0 || ids.length === 0) return { stale: [], held: [] };
+      if (m.rowCount === 0 || ids.length === 0) return { stale: [], held: [], machine };
       // Lease renewal: only sessions this machine holds under their current token (04 §Leases).
       const renewed = await tx.query<{ id: string; fencing_token: string }>(
         `UPDATE session s SET lease_expires_at = now() + ${LEASE_INTERVAL}
@@ -749,7 +759,7 @@ class Gateway implements DaemonGateway {
           WHERE hb.token < s.fencing_token`,
         [ids, tokens],
       );
-      return { stale: r.rows, held: renewed.rows };
+      return { stale: r.rows, held: renewed.rows, machine };
     });
     // The heartbeat is the daemon's full list: what it no longer lists (or the DB didn't
     // confirm) is no longer owned for output.
@@ -760,6 +770,23 @@ class Gateway implements DaemonGateway {
     for (const [id, t] of confirmed) conn.owned.set(id, t);
     for (const s of stale) {
       this.sendKill(conn, s.session_id, Number(s.token), null, 'stale_fencing_token');
+    }
+    // The first heartbeat after register is the daemon's full live list: what the orchestrator
+    // still thinks runs there but the daemon doesn't have died with a daemon restart.
+    if (!conn.reconciled && machine !== null) {
+      conn.reconciled = true;
+      await reconcileOnReconnect(
+        this.db,
+        this.engine,
+        {
+          machineId,
+          accountId: machine.account_id,
+          machineName: machine.name ?? machine.hostname,
+        },
+        ids,
+        (m) => this.log(`reconcile: ${m}`),
+      );
+      // Freed slots are claimed at the daemon's next request_work (it polls).
     }
   }
 

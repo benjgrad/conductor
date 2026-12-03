@@ -223,6 +223,12 @@ export const GateStepSchema = z.object({
    */
   held: z.boolean().default(false),
   /**
+   * How many times this step's checks were re-run because the machine's daemon restarted under
+   * them (`machine.lost {reason: 'daemon_restarted'}`); capped at GATE_RESTART_RETRIES_MAX, then
+   * the session parks. Defaults to 0, so older rows parse.
+   */
+  restart_retries: z.number().int().nonnegative().default(0),
+  /**
    * R3: the checks of this attempt the daemon skipped (no change matched their `paths`), by
    * index into the step's checks, with the daemon's reason. They count as passed.
    */
@@ -347,7 +353,12 @@ export type SessionSnapshot = z.infer<typeof SessionSnapshotSchema>;
 // ---------------------------------------------------------------- events
 
 /** Why a machine was lost (`machine.lost.reason`, U-068; see the lost machines section). */
-export const MACHINE_LOST_REASONS = ['lease_expired', 'revoked', 'pinned_machine_offline'] as const;
+export const MACHINE_LOST_REASONS = [
+  'lease_expired',
+  'revoked',
+  'pinned_machine_offline',
+  'daemon_restarted',
+] as const;
 export const MachineLostReasonSchema = z.enum(MACHINE_LOST_REASONS);
 export type MachineLostReason = z.infer<typeof MachineLostReasonSchema>;
 
@@ -623,7 +634,10 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
    * protocol v2, Lost machines (M2-T06 implements them in apply). Sources: the reaper on a lease
    * past its expiry plus the 2-minute grace (`lease_expired`); `revokeMachine`'s caller
    * (`revoked`); the reaper for a pinned queued session whose machine has been offline for
-   * `offline_ms` (`pinned_machine_offline`, TD-088). apply is pure and trusts the event: the pin
+   * `offline_ms` (`pinned_machine_offline`, TD-088); the gateway's reconnect reconciliation for
+   * an on-machine session the daemon's first heartbeat after `register` doesn't list
+   * (`daemon_restarted`: a gate step's checks are re-run, a parked process is only marked gone).
+   * apply is pure and trusts the event: the pin
    * check is the reaper's SQL, and the snapshot has no pin field. `machine_name` is the display
    * name for the question (absent → `machine_id`).
    */
@@ -1178,6 +1192,12 @@ export const MACHINE_LOST_KILL_REASON = 'machine_lost';
  * (TD-088, M2-T20): 15 minutes. T20 reads the override from PIN_OFFLINE_ENV.
  */
 export const PINNED_MACHINE_OFFLINE_AFTER_MS = 900_000;
+
+/**
+ * How many times a gate step's checks are re-run after the machine's daemon restarted under them
+ * (`daemon_restarted`); one more restart parks the session for a human.
+ */
+export const GATE_RESTART_RETRIES_MAX = 2;
 export const PIN_OFFLINE_ENV = 'CONDUCTOR_PIN_OFFLINE_MS';
 
 /** `900000` → `15 minutes`, `3600000` → `1 hour`, `90000` → `2 minutes` (rounded, at least 1). */
@@ -1206,6 +1226,8 @@ export function machineLostQuestion(
       return `${name} was revoked`;
     case 'pinned_machine_offline':
       return `${name} has been offline for ${formatOfflineDuration(offlineMs)}`;
+    case 'daemon_restarted':
+      return `${name} restarted, and this session's work stopped with it`;
   }
 }
 

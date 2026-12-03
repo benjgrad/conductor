@@ -970,6 +970,20 @@ function onMachineLost(st: Step, e: MachineLostEvent): ApplyIgnoreReason | null 
   const plan = planMachineLost(st.s, e);
   if (plan.type === 'ignore') return plan.reason;
   const s = st.s;
+  if (plan.type === 'process_gone') {
+    // The daemon restarted under a parked live process: a later answer resumes via start_session.
+    s.agent_process_live = false;
+    return null;
+  }
+  if (plan.type === 'retry_checks') {
+    // Checks run in a fresh checkout of the recorded commit: safe to run the current one again.
+    // The wrapper bumps the fencing token, so the new run_cmd carries it.
+    const r = s.step!;
+    r.restart_retries += 1;
+    s.agent_process_live = false;
+    runPhase(st, false);
+    return null;
+  }
   const prevMark = machineLostMarkOf(s.context);
   const name = e.machine_name ?? prevMark?.machine_name ?? e.machine_id;
   const at = st.now.toISOString();
@@ -1818,6 +1832,7 @@ function enterStep(
     started_at: st.now.toISOString(),
     hold: null,
     held: false,
+    restart_retries: 0,
     skipped_checks: [],
     // ADR-0045: the ticket's requirements as they are now; this step's review checks exactly these.
     requirements: requirementTexts(requirementsOfContext(s.context)),

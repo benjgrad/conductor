@@ -381,11 +381,24 @@ describe('claimWork max_sessions: which sessions hold a slot', () => {
     expect(await realClaim(m)).toMatchObject({ status: 'claimed', ticketId: first, sessionId });
   });
 
-  it('a needs_input session still holds its slot', async () => {
+  it('a needs_input session with a live (parked) process still holds its slot', async () => {
     const scope = await newAccount(db.pool);
     const { m, sessionId } = await fullMachine(scope);
-    await db.pool.query(`UPDATE session SET status = 'needs_input' WHERE id = $1`, [sessionId]);
+    await db.pool.query(
+      `UPDATE session SET status = 'needs_input', agent_process_live = true WHERE id = $1`,
+      [sessionId],
+    );
     expect(await claim(m)).toEqual({ status: 'no_work', reason: 'max_sessions' });
+  });
+
+  it('a needs_input session whose process is gone frees its slot', async () => {
+    const scope = await newAccount(db.pool);
+    const { m, sessionId } = await fullMachine(scope);
+    await db.pool.query(
+      `UPDATE session SET status = 'needs_input', agent_process_live = false WHERE id = $1`,
+      [sessionId],
+    );
+    expect(await claim(m)).toMatchObject({ status: 'claimed' });
   });
 });
 

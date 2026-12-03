@@ -35,7 +35,7 @@ import {
   machineFacts,
   requiredCaps,
 } from '../gateway/routing.js';
-import { SLOT_STATUSES } from '../gateway/claim.js';
+import { SLOT_SESSION_SQL } from '../gateway/claim.js';
 import { revokeMachine, type MachineSockets } from '../gateway/revoke.js';
 import type { Db } from '../main.js';
 import { parseBody, sendError } from './errors.js';
@@ -98,7 +98,7 @@ type MachineListRow = MachineDbRow & { running_sessions: number; repo_count: num
 const MACHINE_SELECT =
   'SELECT m.*, ' +
   '(SELECT count(*)::int FROM session s WHERE s.machine_id = m.id ' +
-  'AND s.status = ANY($2::session_status[])) AS running_sessions, ' +
+  `AND ${SLOT_SESSION_SQL}) AS running_sessions, ` +
   '(SELECT count(*)::int FROM machine_repo r WHERE r.machine_id = m.id) AS repo_count ' +
   'FROM machine m WHERE m.account_id = $1';
 
@@ -163,7 +163,6 @@ export async function listMachineRows(
 ): Promise<MachineRow[]> {
   const res = await db.query<MachineListRow>(`${MACHINE_SELECT} ORDER BY m.created_at, m.id`, [
     accountId,
-    SLOT_STATUSES,
   ]);
   return res.rows.map((m) => toMachineRow(m, servedVersion, installUrl));
 }
@@ -173,9 +172,8 @@ async function loadMachine(
   accountId: string,
   id: string,
 ): Promise<MachineListRow | null> {
-  const res = await db.query<MachineListRow>(`${MACHINE_SELECT} AND m.id = $3`, [
+  const res = await db.query<MachineListRow>(`${MACHINE_SELECT} AND m.id = $2`, [
     accountId,
-    SLOT_STATUSES,
     id,
   ]);
   return res.rows[0] ?? null;

@@ -22,7 +22,7 @@ import {
   type OpenInputRow,
   type TicketCardRow,
 } from '../engine/rows.js';
-import { SLOT_STATUSES } from '../gateway/claim.js';
+import { SLOT_SESSION_SQL } from '../gateway/claim.js';
 import type { Db } from '../main.js';
 import { readCardPermissions, withPermission } from '../permissions/store.js';
 import type { MachineRow, SessionRow, TicketRow, WorkflowDefinitionRow } from '../db/types.js';
@@ -248,9 +248,8 @@ export async function loadWorkflowDetail(
 export async function listMachines(db: Queryable): Promise<MachineDto[]> {
   const res = await db.query<MachineRow & { running_sessions: number }>(
     'SELECT m.*, (SELECT count(*)::int FROM session s ' +
-      'WHERE s.machine_id = m.id AND s.status = ANY($1::session_status[])) AS running_sessions ' +
+      `WHERE s.machine_id = m.id AND ${SLOT_SESSION_SQL}) AS running_sessions ` +
       'FROM machine m ORDER BY m.id',
-    [SLOT_STATUSES],
   );
   return res.rows.map((m) => ({
     id: m.id,

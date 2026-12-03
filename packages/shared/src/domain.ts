@@ -12,7 +12,7 @@ export const SessionStatusSchema = z.enum([
   'waiting_external',
   /**
    * ADR-0048: a person or an AI client paused the ticket. Nothing runs for it, it holds no machine
-   * slot (not in the claim's SLOT_STATUSES) and no timer fires; `operator.resume` puts it back.
+   * slot (not in the claim's SLOT_SESSION_SQL) and no timer fires; `operator.resume` puts it back.
    */
   'paused',
   'done',

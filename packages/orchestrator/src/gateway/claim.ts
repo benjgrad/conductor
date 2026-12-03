@@ -48,13 +48,18 @@ export type ClaimResult =
 class ClaimAborted extends Error {}
 
 /**
- * Statuses in which a session keeps its machine slot: the max_sessions filter here, and the fleet
- * view's `running_sessions`. Not `waiting_external`: an event state or a move step's conditions
- * phase runs no process on the machine (U-059, ADR-0027), and a PR waiting days for approval must
- * not stop the machine from claiming Queued work. The worktree stays; a resume goes back through
- * `start_session`, which the daemon admits against its own live processes.
+ * Whether session `s` keeps its machine slot (a SQL predicate on alias `s`): the max_sessions
+ * filter here, and the fleet view's `running_sessions`. `assigned` / `running` hold one, and a
+ * `needs_input` session only while its agent process is still alive (a parked process, ADR-0007).
+ * Not `waiting_external`: an event state or a move step's conditions phase runs no process on the
+ * machine (U-059, ADR-0027), and a PR waiting days for approval must not stop the machine from
+ * claiming Queued work. Not a parked session whose process exited (or died with a daemon restart,
+ * which the gateway's reconnect reconciliation records): it runs nothing either. The worktree
+ * stays; a resume goes back through `start_session`, which the daemon admits against its own live
+ * processes.
  */
-export const SLOT_STATUSES = ['assigned', 'running', 'needs_input'];
+export const SLOT_SESSION_SQL =
+  "(s.status IN ('assigned', 'running') OR (s.status = 'needs_input' AND s.agent_process_live))";
 // ADR-0048: `paused` is deliberately not a slot status: pausing a ticket frees its machine for
 // other work (the claim below never takes a ticket whose session is paused).
 
@@ -90,10 +95,10 @@ export async function claimWork(
       }>(
         `SELECT m.tags, m.max_sessions, m.account_id, m.repo_allow,
                 (SELECT count(*) FROM session s
-                  WHERE s.machine_id = m.id AND s.status = ANY($2::session_status[])) AS live
+                  WHERE s.machine_id = m.id AND ${SLOT_SESSION_SQL}) AS live
            FROM machine m WHERE m.id = $1 AND m.status = 'online' AND m.revoked_at IS NULL
             FOR SHARE OF m`,
-        [machineId, SLOT_STATUSES],
+        [machineId],
       );
       const machine = m.rows[0];
       if (!machine) return { status: 'no_work', reason: 'machine_not_online' } as const;

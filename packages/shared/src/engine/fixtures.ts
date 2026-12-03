@@ -106,6 +106,7 @@ export const MOVE_STEP_FIXTURE: GateStep = {
   started_at: null,
   hold: null,
   held: false,
+  restart_retries: 0,
   skipped_checks: [],
   requirements: [],
 };
@@ -194,6 +195,12 @@ export const MACHINE_LOST_EVENT_FIXTURES: {
     reason: 'pinned_machine_offline',
     machine_name: "Ben's MacBook",
     offline_ms: 900_000,
+  },
+  daemon_restarted: {
+    type: 'machine.lost',
+    machine_id: 'mbp-ben',
+    reason: 'daemon_restarted',
+    machine_name: "Ben's MacBook",
   },
 };
 

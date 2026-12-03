@@ -7,7 +7,10 @@ import { MACHINE_LOST_EVENT_FIXTURES } from './fixtures.js';
 import { machineLostMarkOf } from './machine-lost.js';
 import {
   ApplyResultSchema,
+  GATE_RESTART_RETRIES_MAX,
   MACHINE_LOST_CONTEXT_KEY,
+  machineLostCanContinue,
+  machineLostQuestion,
   type ApplyResult,
   type Effect,
   type EngineEvent,
@@ -557,5 +560,126 @@ describe('a workflow without a human state (QA item 3)', () => {
     const r = run(running(def()), LOST.lease_expired);
     expect(r.snapshot.status).toBe('failed');
     expect(all(r.effects, 'kill')).toEqual([{ type: 'kill', reason: 'machine_lost' }]);
+  });
+});
+
+describe('daemon_restarted (the gateway reconnect reconciliation)', () => {
+  /** `implementing` → ready_for_testing: a move step running its first check. */
+  function checking(): Harness {
+    const h = implementing();
+    h.run({
+      type: 'agent.complete_state',
+      result: { summary: 's' },
+      transition: 'ready_for_testing',
+      reason: 'Ready.',
+    });
+    expect(h.snap.step?.phase).toBe('checks');
+    return h;
+  }
+
+  it('the question says the machine restarted, and Continue is offered', () => {
+    expect(machineLostQuestion("Ben's MacBook", 'daemon_restarted')).toBe(
+      "Ben's MacBook restarted, and this session's work stopped with it",
+    );
+    expect(machineLostCanContinue('daemon_restarted')).toBe(true);
+  });
+
+  it('a running agent parks in the human state with the restart question and no kill', () => {
+    const r = run(running(), LOST.daemon_restarted);
+    expect(r.snapshot).toMatchObject({
+      status: 'needs_input',
+      workflow_state: 'needs_input',
+      return_to: 'implement',
+      machine_id: MBP,
+      agent_process_live: false,
+    });
+    expect(all(r.effects, 'kill')).toEqual([]);
+    expect(all(r.effects, 'create_input_request')).toEqual([
+      {
+        type: 'create_input_request',
+        kind: 'machine_lost',
+        question: "Ben's MacBook restarted, and this session's work stopped with it",
+        return_to: 'implement',
+      },
+    ]);
+    expect(machineLostMarkOf(r.snapshot.context)?.reason).toBe('daemon_restarted');
+  });
+
+  it('assigned (never started) parks too', () => {
+    const h = new Harness(referenceWorkflow('m1_basic'));
+    h.run({ type: 'session.assigned', machine_id: MBP });
+    expect(run(h, LOST.daemon_restarted).snapshot.status).toBe('needs_input');
+  });
+
+  it('a gate step running its checks re-runs the current check, no question', () => {
+    const h = checking();
+    h.cmdExit(0); // the first check passes: on to index 1
+    const before = h.snap.step!;
+    expect(before.index).toBe(1);
+    const r = run(h, LOST.daemon_restarted);
+    expect(r.ignored).toBeNull();
+    expect(r.snapshot.status).toBe('running');
+    expect(r.snapshot.step).toMatchObject({
+      phase: 'checks',
+      index: 1,
+      head_sha: before.head_sha,
+      restart_retries: 1,
+    });
+    const cmds = all(r.effects, 'run_cmd');
+    expect(cmds).toHaveLength(1);
+    expect(cmds[0]).toMatchObject({ state: h.snap.workflow_state });
+    expect(all(r.effects, 'create_input_request')).toEqual([]);
+    expect(all(r.effects, 'kill')).toEqual([]);
+    expect(machineLostMarkOf(r.snapshot.context)).toBeNull();
+  });
+
+  it('after GATE_RESTART_RETRIES_MAX re-runs the next restart parks the step', () => {
+    const h = checking();
+    for (let i = 1; i <= GATE_RESTART_RETRIES_MAX; i++) {
+      expect(run(h, LOST.daemon_restarted).snapshot.step?.restart_retries).toBe(i);
+    }
+    const r = run(h, LOST.daemon_restarted);
+    expect(r.snapshot).toMatchObject({
+      status: 'needs_input',
+      step: null,
+      return_to: 'implementing',
+    });
+    expect(find(r.effects, 'create_input_request')?.question).toContain('restarted');
+  });
+
+  it('a parked live process is only marked gone: no request, no move', () => {
+    const h = running();
+    h.run({ type: 'agent.ask_user', question: 'Which DB?' });
+    expect(h.snap).toMatchObject({ status: 'needs_input', agent_process_live: true });
+    const before = h.snap;
+    const r = run(h, LOST.daemon_restarted);
+    expect(r.effects).toEqual([]);
+    expect(r.snapshot).toEqual({ ...before, agent_process_live: false });
+  });
+
+  it('a parked session with no process, and waiting_external, are ignored', () => {
+    const h = running();
+    h.run({ type: 'agent.ask_user', question: 'Which DB?' });
+    h.run({ type: 'agent.exited', command_id: h.snap.agent_command_id!, code: 0, signal: null });
+    expect(h.snap).toMatchObject({ status: 'needs_input', agent_process_live: false });
+    expectIgnored(h, LOST.daemon_restarted, 'wrong_status');
+
+    const w = checking();
+    w.cmdExit(0);
+    w.cmdExit(0);
+    w.run({
+      type: 'action.completed',
+      command_id: w.newId(),
+      action: 'open_pr',
+      result: { pr_url: 'https://github.com/benjgrad/fixture-app/pull/7' },
+      error: null,
+    });
+    expect(w.snap.status).toBe('waiting_external');
+    expectIgnored(w, LOST.daemon_restarted, 'wrong_status');
+    expectIgnored(queued(), LOST.daemon_restarted, 'wrong_status');
+  });
+
+  it('another machine → machine_mismatch', () => {
+    expectIgnored(running(), lost('daemon_restarted', { machine_id: 'mini' }), 'machine_mismatch');
   });
 });

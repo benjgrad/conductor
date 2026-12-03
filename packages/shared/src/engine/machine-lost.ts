@@ -1,4 +1,5 @@
 import {
+  GATE_RESTART_RETRIES_MAX,
   MACHINE_LOST_CONTEXT_KEY,
   MachineLostMarkSchema,
   PendingAnswerSchema,
@@ -86,15 +87,43 @@ export type MachineLostPlan =
   /** (A): park in a human state with a `machine_lost` request; `kill` the old worker or not. */
   | { type: 'park'; kill: boolean }
   /** (B): revoked while already parked or waiting on the machine (the mark is for it). */
-  | { type: 'revoke_parked' };
+  | { type: 'revoke_parked' }
+  /** `daemon_restarted` in a gate step's checks phase: run the current check again. */
+  | { type: 'retry_checks' }
+  /** `daemon_restarted` while parked with a live process: the process is gone, nothing else. */
+  | { type: 'process_gone' };
 
 const ON_MACHINE: ReadonlySet<string> = new Set(['assigned', 'running', 'waiting_external']);
+
+/**
+ * `daemon_restarted`: the gateway's reconnect reconciliation found that the daemon no longer has
+ * the session's process (10-contracts §Lost machines). Only work that runs on the machine is
+ * affected: a gate step's checks (fresh checkout of the recorded commit, safe to repeat) run
+ * again, at most GATE_RESTART_RETRIES_MAX times; any other `assigned` / `running` work parks with
+ * no kill (the process is already gone); a parked live process is only marked gone.
+ */
+function planDaemonRestarted(s: SessionSnapshot, e: MachineLostEvent): MachineLostPlan {
+  if (s.status === 'assigned' || s.status === 'running') {
+    if (s.machine_id !== e.machine_id) return { type: 'ignore', reason: 'machine_mismatch' };
+    const r = s.step;
+    if (r !== null && r.phase === 'checks' && r.restart_retries < GATE_RESTART_RETRIES_MAX) {
+      return { type: 'retry_checks' };
+    }
+    return { type: 'park', kill: false };
+  }
+  if (s.status === 'needs_input' && s.agent_process_live) {
+    if (s.machine_id !== e.machine_id) return { type: 'ignore', reason: 'machine_mismatch' };
+    return { type: 'process_gone' };
+  }
+  return { type: 'ignore', reason: 'wrong_status' };
+}
 
 /** The 10-contracts table, row by row. apply trusts the event (the pin check is the reaper's). */
 export function planMachineLost(s: SessionSnapshot, e: MachineLostEvent): MachineLostPlan {
   if (s.status === 'done' || s.status === 'failed' || s.status === 'lost') {
     return { type: 'ignore', reason: 'session_terminal' };
   }
+  if (e.reason === 'daemon_restarted') return planDaemonRestarted(s, e);
   // ADR-0048: a paused session runs nothing, so only a revoke of its own machine reaches it
   // (Cancel only, as for any revoked machine); its pause mark goes with the park.
   if (s.status === 'paused') {

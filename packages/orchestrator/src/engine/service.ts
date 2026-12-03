@@ -254,6 +254,10 @@ export class EngineServiceImpl implements EngineService {
       event.type === 'human.fresh_conversation' ||
       // ADR-0048: a pause kills what ran for the session; nothing it still sends may land.
       (event.type === 'operator.pause' && s1.status === 'paused') ||
+      // 10-contracts §Fencing (R5): an applied machine.lost fences the lost worker, so the kill
+      // row, a re-run gate check and every later command carry the new token, and anything the
+      // old process still sends is stale_fencing_token.
+      event.type === 'machine.lost' ||
       stepFenced ||
       becameTerminal
     ) {

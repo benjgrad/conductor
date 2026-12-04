@@ -16,17 +16,25 @@
 # The loop is unbounded on purpose, like systemd Restart=on-failure and launchd KeepAlive.
 # daemon\current is resolved again before every start, so a switched junction takes effect.
 #
+# No window, ever (PC115, 2026-12-03/04): Windows Terminal, Windows 11's default terminal,
+# ignores PowerShell's hidden-window style and opens a visible window for a new console; the user
+# closed it, which sent CTRL_CLOSE to the launcher and the daemon. So the task runs this script
+# under `conhost.exe --headless` (no window), and the daemon is started with CREATE_NO_WINDOW:
+# a console of its own (separate from the launcher's, so Ctrl-Break rescans and its children have
+# a console), with no window for any terminal to take over.
 # Console control events must not take the supervisor down with the daemon (PC115, 2026-12-03:
-# a Ctrl-C/close event on the shared hidden console killed both, exit 0xC000013A, and nothing
-# restarted them). So the launcher detaches from its own console (FreeConsole: a process with no
-# console gets no console events) and starts the daemon in a console of its own (Start-Process
-# -WindowStyle Hidden, i.e. CREATE_NEW_CONSOLE hidden; still a console, so Ctrl-Break rescans).
+# a Ctrl-C/close event on a shared console killed both, exit 0xC000013A, and nothing restarted
+# them). So the launcher detaches from its own console (FreeConsole: a process with no console
+# gets no console events), and the daemon's console is never the launcher's.
 # The daemon exits 0xC000013A (-1073741510) when a console event stops it, and that restarts.
 # The task also has a watchdog trigger (every 5 min, IgnoreNew) that starts this launcher again if
-# it dies. So that a deliberate stop (0 or 78) stays stopped, the launcher then disables the task;
-# `conductor-daemon service install|restart` enables it again. A launcher that finds the daemon
-# it started still running (it was killed, the daemon wasn't) adopts it instead of starting a
-# second one.
+# it dies. conhost --headless may exit once this script detaches from its console, so the task
+# can look finished while the launcher runs: a named mutex keeps it to one launcher per root (a
+# second one exits at once), and logs\launcher.pid lets `service restart|uninstall` stop it,
+# since `schtasks /End` may not reach it. So that a deliberate stop (0 or 78) stays stopped, the
+# launcher then disables the task; `conductor-daemon service install|restart` enables it again.
+# A launcher that finds the daemon it started still running (it was killed, the daemon wasn't)
+# adopts it instead of starting a second one.
 # Keep this file ASCII: Windows PowerShell 5.1 reads a BOM-less script as ANSI.
 # -NoTask: there is no Scheduled Task to disable on a stop (the launcher's own tests).
 param([int]$RestartDelaySeconds = 5, [string]$TaskName = 'conductor-daemon', [switch]$NoTask)
@@ -45,14 +53,122 @@ function Note([string]$msg) {
   try { [IO.File]::AppendAllText($launcherLog, "[conductor-launch] $now $msg`r`n") } catch { }
 }
 
+# FreeConsole, and the daemon's start with CREATE_NO_WINDOW (0x08000000): a new console with no
+# window, stdout/stderr on the log files (inheritable handles, so they outlive this launcher and
+# an adopted daemon keeps logging), stdin on NUL. Daemon has the Id / WaitForExit() / ExitCode
+# that Supervise uses, as a Process does.
+$nativeCs = @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace ConductorLaunch {
+  public static class Native {
+    [DllImport("kernel32.dll")] public static extern bool FreeConsole();
+  }
+  public sealed class Daemon {
+    IntPtr process;
+    public int Id;
+    internal Daemon(IntPtr process, int id) { this.process = process; Id = id; }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out int code);
+    public void WaitForExit() { WaitForSingleObject(process, 0xFFFFFFFF); }
+    public int ExitCode {
+      get {
+        int code;
+        if (!GetExitCodeProcess(process, out code)) throw new Win32Exception();
+        return code;
+      }
+    }
+  }
+  public static class NoWindow {
+    const uint CREATE_NO_WINDOW = 0x08000000;
+    const int STARTF_USESTDHANDLES = 0x00000100;
+    const uint HANDLE_FLAG_INHERIT = 1;
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO {
+      public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+      public int dwX; public int dwY; public int dwXSize; public int dwYSize;
+      public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute;
+      public int dwFlags; public short wShowWindow; public short cbReserved2; public IntPtr lpReserved2;
+      public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_INFORMATION { public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId; }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessW(string app, System.Text.StringBuilder cmd, IntPtr pa, IntPtr ta,
+      bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    // FileStream refuses device paths on .NET Framework, so NUL comes from CreateFileW.
+    static SafeFileHandle Nul() {
+      // GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
+      var h = CreateFileW("NUL", 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (h.IsInvalid) throw new Win32Exception();
+      if (!SetHandleInformation(h.DangerousGetHandle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
+        int e = Marshal.GetLastWin32Error();
+        h.Dispose();
+        throw new Win32Exception(e);
+      }
+      return h;
+    }
+    static FileStream Inheritable(string path, FileMode mode, FileAccess access) {
+      var f = new FileStream(path, mode, access, FileShare.ReadWrite | FileShare.Delete);
+      if (!SetHandleInformation(f.SafeFileHandle.DangerousGetHandle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
+        int e = Marshal.GetLastWin32Error();
+        f.Dispose();
+        throw new Win32Exception(e);
+      }
+      return f;
+    }
+    public static Daemon Start(string exe, string args, string outLog, string errLog) {
+      using (var input = Nul())
+      using (var output = Inheritable(outLog, FileMode.Create, FileAccess.Write))
+      using (var error = Inheritable(errLog, FileMode.Create, FileAccess.Write)) {
+        var si = new STARTUPINFO();
+        si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = input.DangerousGetHandle();
+        si.hStdOutput = output.SafeFileHandle.DangerousGetHandle();
+        si.hStdError = error.SafeFileHandle.DangerousGetHandle();
+        PROCESS_INFORMATION pi;
+        var cmd = new System.Text.StringBuilder("\"" + exe + "\" " + args);
+        if (!CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, true, CREATE_NO_WINDOW, IntPtr.Zero, null, ref si, out pi)) {
+          throw new Win32Exception();
+        }
+        CloseHandle(pi.hThread);
+        return new Daemon(pi.hProcess, pi.dwProcessId);
+      }
+    }
+  }
+}
+'@
+try { Add-Type -TypeDefinition $nativeCs } catch { Note "cannot load the native helpers: $_" }
+
 # No console, no console control events (see the header). Best effort: without it the daemon
 # still has its own console, so an event aimed at the daemon never reaches the launcher.
 try {
-  Add-Type -Namespace ConductorLaunch -Name Native -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool FreeConsole();'
   [void][ConductorLaunch.Native]::FreeConsole()
 } catch {
   Note "cannot detach from the console: $_"
 }
+
+# One launcher per root (see the header): a second one, e.g. from the watchdog trigger after
+# conhost --headless ended, leaves the running one alone.
+$sha = [Security.Cryptography.SHA256]::Create()
+$rootHash = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant())) | ForEach-Object { $_.ToString('x2') })
+$mutex = New-Object System.Threading.Mutex($false, "Local\conductor-launch-$rootHash")
+$owned = $false
+try { $owned = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+if (-not $owned) {
+  Note 'another launcher is running; exiting'
+  exit 0
+}
+$launcherPid = Join-Path $logs 'launcher.pid'
+try { [IO.File]::WriteAllText($launcherPid, [string]$PID) } catch { Note "cannot write ${launcherPid}: $_" }
 
 # Wait for the daemon process $p and return its exit code.
 function Supervise($p) {
@@ -67,6 +183,7 @@ function Supervise($p) {
 function Decide($code) { # untyped: [int] would turn a missing ExitCode ($null) into 0, a stop
   if ($code -eq 0 -or $code -eq 78) {
     Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $launcherPid -Force -ErrorAction SilentlyContinue
     if (-not $NoTask) {
       # 2>&1 turns native stderr into error records, which throw under 'Stop'.
       try {
@@ -160,9 +277,8 @@ while ($true) {
     try { Move-Item -LiteralPath $log -Destination ($log + '.1') -Force } catch { Note "cannot rotate ${log}: $_" }
   }
   try {
-    # Its own hidden console and process group, never the launcher's (see the header).
-    $p = Start-Process -FilePath $exe -ArgumentList 'run' -WindowStyle Hidden -PassThru `
-      -RedirectStandardError $log -RedirectStandardOutput (Join-Path $logs 'daemon.out.log')
+    # A console of its own with no window, never the launcher's (see the header).
+    $p = [ConductorLaunch.NoWindow]::Start($exe, 'run', (Join-Path $logs 'daemon.out.log'), $log)
     $code = Supervise $p
   } catch {
     Note "cannot start ${exe}: $_; retrying in ${RestartDelaySeconds}s"

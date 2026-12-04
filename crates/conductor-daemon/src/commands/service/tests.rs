@@ -576,9 +576,13 @@ fn the_task_runs_the_ps1_launcher_hidden_at_this_users_logon_without_a_time_limi
     ] {
         assert!(x.contains(setting), "{setting}");
     }
-    assert!(x.contains("<Command>powershell.exe</Command>"));
+    // conhost --headless, not powershell -WindowStyle Hidden: Windows Terminal ignores the
+    // latter and shows a window the user can close (PC115).
+    assert_eq!(TASK_HOST, r"%SystemRoot%\System32\conhost.exe");
+    assert!(x.contains(r"<Command>%SystemRoot%\System32\conhost.exe</Command>"));
+    assert!(!x.contains("<Command>powershell.exe</Command>"));
     assert!(x.contains(
-        "<Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;C:\\Users\\ann\\.conductor\\bin\\conductor-launch.ps1&quot;</Arguments>"
+        "<Arguments>--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;C:\\Users\\ann\\.conductor\\bin\\conductor-launch.ps1&quot;</Arguments>"
     ));
     assert!(x.contains(r"<WorkingDirectory>C:\Users\ann</WorkingDirectory>"));
     // Nothing elevated, no other account.
@@ -631,12 +635,28 @@ fn the_ps1_launcher_supervises_by_exit_code_and_follows_current() {
     // A console control event restarts, and says so.
     assert!(LAUNCHER_PS1.contains("if ($code -eq -1073741510) {"));
     assert!(LAUNCHER_PS1.contains("0xC000013A, a console control event"));
-    // No shared console: the launcher detaches, the daemon gets its own hidden one.
+    // No shared console: the launcher detaches, the daemon gets its own one with no window
+    // (CREATE_NO_WINDOW), never Start-Process -WindowStyle Hidden, which Windows Terminal shows.
     assert!(LAUNCHER_PS1.contains("[ConductorLaunch.Native]::FreeConsole()"));
     assert!(!LAUNCHER_PS1.contains("-NoNewWindow"));
+    assert!(!LAUNCHER_PS1.contains("-WindowStyle"));
+    assert!(!LAUNCHER_PS1.contains("Start-Process"));
+    assert!(LAUNCHER_PS1.contains("const uint CREATE_NO_WINDOW = 0x08000000;"));
+    assert!(
+        LAUNCHER_PS1
+            .contains("CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, true, CREATE_NO_WINDOW,")
+    );
     assert!(LAUNCHER_PS1.contains(
-        "Start-Process -FilePath $exe -ArgumentList 'run' -WindowStyle Hidden -PassThru"
+        "$p = [ConductorLaunch.NoWindow]::Start($exe, 'run', (Join-Path $logs 'daemon.out.log'), $log)"
     ));
+    // One launcher per root, and its pid for restart/uninstall, before anything is adopted.
+    let mutex = LAUNCHER_PS1.find("$owned = $mutex.WaitOne(0)").unwrap();
+    let launcher_pid = LAUNCHER_PS1
+        .find("[IO.File]::WriteAllText($launcherPid, [string]$PID)")
+        .unwrap();
+    let adopt_at = LAUNCHER_PS1.find("try { $adopted = Adopt }").unwrap();
+    assert!(mutex < launcher_pid && launcher_pid < adopt_at);
+    assert!(LAUNCHER_PS1.contains("Note 'another launcher is running; exiting'"));
     // daemon\current is resolved inside the loop, so a switched junction takes effect (MR-T14).
     let lp = LAUNCHER_PS1.find("while ($true) {").unwrap();
     let cur = LAUNCHER_PS1
@@ -832,6 +852,11 @@ fn task_stop_kills_a_leftover_daemon_only_when_the_pid_is_still_ours() {
         ]
     );
     assert!(tasklist_has_daemon("\"Conductor-Daemon.exe\",\"1\""));
+    assert!(tasklist_has("\"PowerShell.exe\",\"1\"", "powershell.exe"));
+    assert!(!tasklist_has(
+        "\"conductor-daemon.exe\",\"1\"",
+        "powershell.exe"
+    ));
     assert!(!tasklist_has_daemon(
         "INFO: No tasks are running which match the specified criteria."
     ));
@@ -856,4 +881,53 @@ fn task_install_needs_the_users_sid() {
     assert_eq!(service_command(&argv, &mut d), 1);
     assert!(f.io.err.join("\n").contains("user SID"));
     assert!(f.ctl.calls.is_empty());
+}
+
+/// Under `conhost --headless`, `/End` may not reach the launcher: restart kills it by
+/// `launcher.pid` first (so it can't restart the daemon), and only if that pid is PowerShell.
+#[test]
+fn task_stop_kills_a_leftover_launcher_before_the_daemon() {
+    let mut f = Fixture::new();
+    let m = Some(ServiceManager::ScheduledTask);
+    assert_eq!(f.service(m, &["install"]), 0);
+    let logs = f.root.join("logs");
+    let launcher_pid = logs.join("launcher.pid");
+
+    std::fs::write(&launcher_pid, "777\r\n").unwrap();
+    f.ctl.tasklist = "\"powershell.exe\",\"777\",\"Console\",\"1\",\"60,000 K\"\r\n".into();
+    let n = f.ctl.calls.len();
+    assert_eq!(f.service(m, &["restart"]), 0);
+    assert_eq!(
+        f.ctl.calls[n..].to_vec(),
+        vec![
+            format!("schtasks /End /TN {TASK_NAME}"),
+            "tasklist /FI PID eq 777 /FO CSV /NH".to_string(),
+            "taskkill /PID 777 /T /F".to_string(),
+            format!("schtasks /Change /TN {TASK_NAME} /ENABLE"),
+            format!("schtasks /Run /TN {TASK_NAME}"),
+        ]
+    );
+    assert!(!launcher_pid.exists());
+
+    // A reused pid that is no longer PowerShell is left alone; the daemon step still runs.
+    std::fs::write(&launcher_pid, "777").unwrap();
+    std::fs::write(logs.join("daemon.pid"), "4242").unwrap();
+    f.ctl.tasklist = "\"notepad.exe\",\"777\",\"Console\",\"1\",\"9,000 K\"\r\n".into();
+    let n = f.ctl.calls.len();
+    assert_eq!(f.service(m, &["uninstall"]), 0);
+    let calls = f.ctl.calls[n..].to_vec();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("taskkill")),
+        "{calls:?}"
+    );
+    let launcher_check = calls
+        .iter()
+        .position(|c| c == "tasklist /FI PID eq 777 /FO CSV /NH")
+        .unwrap();
+    let daemon_check = calls
+        .iter()
+        .position(|c| c == "tasklist /FI PID eq 4242 /FO CSV /NH")
+        .unwrap();
+    assert!(launcher_check < daemon_check);
+    assert!(!launcher_pid.exists());
 }

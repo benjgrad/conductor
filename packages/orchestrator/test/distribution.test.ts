@@ -404,7 +404,9 @@ describe('serveDistribution with a build', () => {
       size: f.builds[LINUX].content.length,
     });
     const win = await get(s.port, '/downloads/latest.json?os=win32&arch=x64');
-    expect(JSON.parse(win.body.toString('utf8')).file).toBe(fileFor(WINDOWS));
+    expect(LatestDaemonSchema.parse(JSON.parse(win.body.toString('utf8'))).file).toBe(
+      fileFor(WINDOWS),
+    );
     const head = await get(s.port, '/downloads/latest.json?os=linux&arch=x64', 'HEAD');
     expect(head.status).toBe(200);
     expect(head.body.length).toBe(0);
@@ -418,7 +420,7 @@ describe('serveDistribution with a build', () => {
     }
     const r = await get(s.port, '/downloads/latest.json');
     expect(r.status).toBe(400);
-    expect(JSON.parse(r.body.toString('utf8')).code).toBe('bad_request');
+    expect((JSON.parse(r.body.toString('utf8')) as { code: string }).code).toBe('bad_request');
   });
 
   it('/downloads answers 404 for anything else, traversal included', async () => {

@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::actions::open_pr::tests::{git, ps, try_symlink};
+use crate::inventory::gitfiles::{self, RealFs};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 struct Tree {
     _t: tempfile::TempDir,
@@ -358,4 +360,303 @@ fn js_str_cmp_is_utf16_order() {
     assert_eq!(js_str_cmp("\u{ff01}", "\u{1f600}"), Ordering::Greater);
     assert!("\u{ff01}".as_bytes() < "\u{1f600}".as_bytes());
     assert_eq!(js_str_cmp("a", "b"), Ordering::Less);
+}
+
+// ------------------------------------------------------------ the cheap walk (2026-12-04, PC115)
+
+const OID: &str = "1111111111111111111111111111111111111111";
+
+/// What a scan touched, on the real file system. `old_clock` reports every mtime as long ago, so
+/// the incremental cache treats what it saw as settled (no racy re-reads).
+#[derive(Default)]
+struct RecordingFs {
+    old_clock: bool,
+    listed: Mutex<Vec<PathBuf>>,
+    read: Mutex<Vec<PathBuf>>,
+    statted: Mutex<Vec<PathBuf>>,
+}
+
+impl ScanFs for RecordingFs {
+    fn lstat(&self, p: &Path) -> std::io::Result<gitfiles::Meta> {
+        self.statted.lock().unwrap().push(p.to_path_buf());
+        let mut m = RealFs.lstat(p)?;
+        if self.old_clock {
+            m.mtime_ms = 1_000;
+        }
+        Ok(m)
+    }
+    fn read_dir_dirs(&self, p: &Path) -> std::io::Result<Vec<String>> {
+        self.listed.lock().unwrap().push(p.to_path_buf());
+        RealFs.read_dir_dirs(p)
+    }
+    fn read_to_string(&self, p: &Path) -> std::io::Result<String> {
+        self.read.lock().unwrap().push(p.to_path_buf());
+        RealFs.read_to_string(p)
+    }
+}
+
+impl RecordingFs {
+    fn touched(&self) -> Vec<PathBuf> {
+        let mut v = self.listed.lock().unwrap().clone();
+        v.extend(self.read.lock().unwrap().iter().cloned());
+        v.extend(self.statted.lock().unwrap().iter().cloned());
+        v
+    }
+    fn clear(&self) {
+        self.listed.lock().unwrap().clear();
+        self.read.lock().unwrap().clear();
+        self.statted.lock().unwrap().clear();
+    }
+}
+
+fn put(p: &Path, text: &str) {
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+/// A main checkout made from files (no git process): `.git` with HEAD on main and an origin.
+fn file_repo(dir: &Path, name: &str) {
+    let g = dir.join(".git");
+    put(&g.join("HEAD"), "ref: refs/heads/main\n");
+    put(&g.join("refs/heads/main"), &format!("{OID}\n"));
+    put(
+        &g.join("config"),
+        &format!(
+            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/acme/{name}.git\n"
+        ),
+    );
+}
+
+/// `git worktree add <wt>` from `main`, made from files, with a big node_modules in it.
+fn file_worktree(main: &Path, wt: &Path, name: &str) {
+    let wg = main.join(".git").join("worktrees").join(name);
+    put(&wg.join("commondir"), "../..\n");
+    put(&wg.join("HEAD"), &format!("{OID}\n"));
+    put(&wt.join(".git"), &format!("gitdir: {}\n", ps(&wg)));
+    heavy(&wt.join("node_modules"));
+    // A nested checkout inside the worktree: never found, the worktree is never entered.
+    file_repo(&wt.join("vendor").join("inner"), "inner");
+}
+
+/// A folder with many sub-folders, to make a walk into it costly and visible.
+fn heavy(dir: &Path) {
+    for i in 0..20 {
+        std::fs::create_dir_all(dir.join(format!("pkg{i}")).join("lib").join("deep")).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn linked_worktrees_fold_into_their_main_repo_and_are_never_entered() {
+    let t = tree();
+    let r = &t.root;
+    // N = 5 main repos (two hold their own node_modules).
+    let mains: Vec<PathBuf> = (0..5)
+        .map(|i| {
+            let d = r.join(format!("repo{i}"));
+            file_repo(&d, &format!("repo{i}"));
+            d
+        })
+        .collect();
+    heavy(&mains[0].join("node_modules"));
+    heavy(&mains[1].join("src").join("node_modules"));
+    // M = 6 linked worktrees, as on PC115: under `_worktrees/<group>/` (two levels deep), under
+    // `_ncng-daily/`, and loose next to the repos.
+    let wts = [
+        (0, r.join("_worktrees").join("a").join("one")),
+        (0, r.join("_worktrees").join("a").join("two")),
+        (1, r.join("_worktrees").join("b").join("three")),
+        (2, r.join("_ncng-daily").join("four")),
+        (2, r.join("_ncng-daily").join("five")),
+        (3, r.join("six")),
+    ];
+    for (i, (m, wt)) in wts.iter().enumerate() {
+        file_worktree(&mains[*m], wt, &format!("w{i}"));
+    }
+
+    let fs = Arc::new(RecordingFs::default());
+    let started = Instant::now();
+    let found = scan_repos_with(&opts(&[r]), fs.clone()).await;
+    let took = started.elapsed();
+    assert_eq!(
+        paths(&found),
+        sorted(mains.iter().map(|m| ps(m)).collect()),
+        "exactly the N main repos"
+    );
+    // Inside a worktree only its `.git` file is looked at: no listing, no other file.
+    for (_, wt) in &wts {
+        let inside: Vec<PathBuf> = fs
+            .touched()
+            .into_iter()
+            .filter(|p| p.starts_with(wt) && *p != wt.join(".git"))
+            .collect();
+        assert!(
+            inside.is_empty(),
+            "{} was entered: {inside:?}",
+            wt.display()
+        );
+    }
+    // Nor inside a repo (its node_modules) beyond its `.git`.
+    for m in &mains {
+        assert!(
+            !fs.listed.lock().unwrap().iter().any(|p| p.starts_with(m)),
+            "{} was listed",
+            m.display()
+        );
+    }
+    assert!(took < Duration::from_secs(5), "took {took:?}");
+
+    let d = discover(
+        std::slice::from_ref(r),
+        &WalkOptions::default(),
+        &RealFs,
+        None,
+        &Progress::default(),
+        &no_log(),
+    );
+    assert_eq!((d.repos.len(), d.worktrees), (5, 6));
+}
+
+#[tokio::test]
+async fn a_worktree_whose_repo_is_outside_the_roots_reports_that_repo_once() {
+    let t = tree();
+    let main = t.tmp.join("elsewhere").join("app");
+    file_repo(&main, "app");
+    file_worktree(&main, &t.root.join("wt1"), "wt1");
+    file_worktree(&main, &t.root.join("g").join("wt2"), "wt2");
+    let found = scan_repos(&opts(&[&t.root])).await;
+    assert_eq!(paths(&found), vec![ps(&main)]);
+    assert_eq!(
+        remote_of(&found, &main),
+        Some(Some("github.com/acme/app".into()))
+    );
+}
+
+#[tokio::test]
+async fn heavy_build_folders_and_user_excludes_are_not_walked() {
+    let t = tree();
+    let r = &t.root;
+    for skip in [
+        "node_modules",
+        "bin",
+        "Obj",
+        "packages",
+        "target",
+        "dist",
+        ".vs",
+    ] {
+        file_repo(&r.join("p").join(skip).join("hidden"), "hidden");
+    }
+    file_repo(&r.join("archive").join("old"), "old");
+    file_repo(&r.join("big").join("x"), "x");
+    file_repo(&r.join("kept"), "kept");
+    let mut o = opts(&[r]);
+    o.exclude = vec!["Archive".into(), ps(&r.join("big"))];
+    let fs = Arc::new(RecordingFs::default());
+    let found = scan_repos_with(&o, fs.clone()).await;
+    assert_eq!(paths(&found), vec![ps(&r.join("kept"))]);
+    let listed = fs.listed.lock().unwrap().clone();
+    assert!(
+        !listed.iter().any(|p| p.starts_with(r.join("big"))
+            || p.starts_with(r.join("archive"))
+            || p.ends_with("node_modules")),
+        "{listed:?}"
+    );
+}
+
+#[tokio::test]
+async fn max_depth_caps_the_walk() {
+    let t = tree();
+    let r = &t.root;
+    file_repo(&r.join("a").join("b"), "two");
+    file_repo(&r.join("a").join("c").join("d"), "three");
+    let mut o = opts(&[r]);
+    o.max_depth = 2;
+    assert_eq!(
+        paths(&scan_repos(&o).await),
+        vec![ps(&r.join("a").join("b"))]
+    );
+    o.max_depth = 3;
+    assert_eq!(scan_repos(&o).await.len(), 2);
+}
+
+#[tokio::test]
+async fn the_conductor_root_is_never_walked_even_under_a_root() {
+    let t = tree();
+    let r = &t.root;
+    let conductor = r.join(".conductor-not-dot");
+    file_repo(&conductor.join("repos").join("clone"), "clone");
+    file_repo(&conductor.join("wt").join("s1"), "s1");
+    file_repo(&r.join("mine"), "mine");
+    let mut o = opts(&[r]);
+    o.exclude_paths = vec![conductor.clone()];
+    let fs = Arc::new(RecordingFs::default());
+    let found = scan_repos_with(&o, fs.clone()).await;
+    assert_eq!(paths(&found), vec![ps(&r.join("mine"))]);
+    assert!(!fs.touched().iter().any(|p| p.starts_with(&conductor)));
+    // A root that is the conductor root (or under it) is skipped with a line.
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = lines.clone();
+    o.roots = vec![conductor.join("wt")];
+    o.log = Arc::new(move |m: &str| sink.lock().unwrap().push(m.to_string()));
+    assert!(scan_repos(&o).await.is_empty());
+    assert!(lines.lock().unwrap()[0].contains("inside the conductor root"));
+}
+
+#[test]
+fn a_rescan_reuses_unchanged_folders_and_repos() {
+    let t = tree();
+    let r = &t.root;
+    file_repo(&r.join("g").join("one"), "one");
+    file_repo(&r.join("g").join("two"), "two");
+    std::fs::create_dir_all(r.join("empty").join("deeper")).unwrap();
+    let mut o = opts(&[r]);
+    o.cache = Some(Arc::new(Mutex::new(ScanCache::default())));
+    let fs = RecordingFs {
+        old_clock: true,
+        ..RecordingFs::default()
+    };
+    let first = walk_and_read(&o, &fs, &Progress::default());
+    assert_eq!((first.facts.len(), first.reused), (2, 0));
+    assert!(!fs.listed.lock().unwrap().is_empty());
+
+    fs.clear();
+    let second = walk_and_read(&o, &fs, &Progress::default());
+    assert_eq!((second.facts.len(), second.reused), (2, 2));
+    assert!(fs.listed.lock().unwrap().is_empty(), "nothing listed again");
+    assert!(fs.read.lock().unwrap().is_empty(), "nothing read again");
+
+    // A changed ref is read again (the fake clock keeps mtimes, so the size tells).
+    put(
+        &r.join("g").join("one").join(".git").join("refs/heads/main"),
+        "2222222222222222222222222222222222222222\n\n",
+    );
+    let third = walk_and_read(&o, &fs, &Progress::default());
+    assert_eq!(third.reused, 1);
+}
+
+#[test]
+fn repos_are_read_in_parallel_each_result_on_its_own_repo() {
+    let t = tree();
+    let repos: Vec<Found> = (0..20)
+        .map(|i| {
+            let d = t.root.join(format!("r{i}"));
+            file_repo(&d, &format!("r{i}"));
+            let Probe::Repo(dirs) = gitfiles::probe(&RealFs, &d) else {
+                panic!("r{i} is a repo")
+            };
+            Found { path: d, dirs }
+        })
+        .collect();
+    let which: Vec<usize> = (0..20).filter(|i| i % 3 != 0).collect();
+    let mut got = read_in_parallel(&RealFs, &repos, &which);
+    got.sort_by_key(|(i, _)| *i);
+    assert_eq!(got.iter().map(|(i, _)| *i).collect::<Vec<_>>(), which);
+    for (i, (res, cached)) in got {
+        let facts = res.unwrap();
+        assert_eq!(
+            facts.origin_url.as_deref(),
+            Some(format!("https://github.com/acme/r{i}.git").as_str())
+        );
+        assert_eq!(cached.unwrap().facts, facts);
+    }
 }

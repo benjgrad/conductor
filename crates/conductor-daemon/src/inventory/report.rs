@@ -14,8 +14,9 @@
 //! [`InventoryReporter::rescan`].
 
 use crate::config::{DaemonConfig, read_file_config};
+use crate::inventory::cache::ScanCache;
 use crate::inventory::capabilities::{ScanCapabilitiesOptions, scan_capabilities};
-use crate::inventory::repos::{Log, MAX_DEPTH, ScanReposOptions, js_str_cmp, scan_repos};
+use crate::inventory::repos::{Log, ScanReposOptions, js_str_cmp, scan_repos};
 use crate::platform::{self, machine};
 use conductor_protocol::{Capability, InventoryPayload, InventoryRepo, WorkingCopyMode};
 use futures_util::FutureExt;
@@ -116,12 +117,44 @@ pub fn inventory_payload(scan: &InventoryScan) -> InventoryPayload {
     }
 }
 
+/// How a scan reports and what it reuses (the daemon's; tests use the default).
+#[derive(Clone)]
+pub struct ScanExtras {
+    /// Start, progress and end lines (never de-duplicated).
+    pub progress: Log,
+    /// Log the start and end lines (the first scan of a process).
+    pub verbose: bool,
+    /// The incremental scan's memory.
+    pub cache: Option<Arc<Mutex<ScanCache>>>,
+}
+
+impl Default for ScanExtras {
+    fn default() -> Self {
+        ScanExtras {
+            progress: crate::inventory::repos::no_log(),
+            verbose: false,
+            cache: None,
+        }
+    }
+}
+
 /// The real scan: roots from CONDUCTOR_ROOTS, else `<root>/config.json` (re-read every scan).
-/// `env` is the probe and git environment (this process's in production).
+/// `env` is the probe and git environment (this process's in production). The conductor root is
+/// never scanned.
 pub async fn scan_inventory(
     config: &DaemonConfig,
     env: &[(String, String)],
     log: Log,
+) -> InventoryScan {
+    scan_inventory_with(config, env, log, ScanExtras::default()).await
+}
+
+/// [`scan_inventory`] with the daemon's progress log and cache.
+pub async fn scan_inventory_with(
+    config: &DaemonConfig,
+    env: &[(String, String)],
+    log: Log,
+    extras: ScanExtras,
 ) -> InventoryScan {
     let file = match read_file_config(&config.root_dir) {
         Ok(f) => f,
@@ -144,8 +177,14 @@ pub async fn scan_inventory(
     repos_opts.test_remote_aliases = config.test_remote_aliases.clone();
     repos_opts.env = Some(env.to_vec());
     repos_opts.log = log.clone();
+    repos_opts.max_depth = file.inventory.max_depth;
+    repos_opts.exclude = file.inventory.exclude.clone();
+    repos_opts.exclude_paths = vec![config.root_dir.clone()];
+    repos_opts.progress = extras.progress;
+    repos_opts.verbose = extras.verbose;
+    repos_opts.cache = extras.cache;
     let repos = scan_repos(&repos_opts).await;
-    for w in repo_warnings(&roots, &repos) {
+    for w in repo_warnings(&roots, &repos, file.inventory.max_depth) {
         log(&w);
     }
 
@@ -175,7 +214,7 @@ pub async fn scan_inventory(
 
 /// Why tickets may not reach this machine, from the repo half of a scan: no roots, no repos under
 /// them, or a repo whose origin can't be routed. The daemon logs these through [`once_log`].
-pub fn repo_warnings(roots: &[PathBuf], repos: &[InventoryRepo]) -> Vec<String> {
+pub fn repo_warnings(roots: &[PathBuf], repos: &[InventoryRepo], depth: usize) -> Vec<String> {
     if roots.is_empty() {
         return vec![
             "inventory: no repo roots configured, so no tickets can be routed here; run: conductor-daemon config roots <dir>"
@@ -185,7 +224,7 @@ pub fn repo_warnings(roots: &[PathBuf], repos: &[InventoryRepo]) -> Vec<String> 
     if repos.is_empty() {
         let list: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
         return vec![format!(
-            "inventory: no git repos found under {} (searched {MAX_DEPTH} levels deep)",
+            "inventory: no git repos found under {} (searched {depth} levels deep)",
             list.join(", ")
         )];
     }
@@ -264,25 +303,39 @@ type Scanning = Shared<BoxFuture<'static, ()>>;
 #[derive(Default)]
 struct State {
     latest: Option<InventoryPayload>,
+    /// `latest` is the persisted inventory of a previous run: no scan of this process yet.
+    latest_cached_at_ms: Option<i64>,
     last_sent_hash: String,
     last_logged_hash: String,
     connected: bool,
+    /// Bumped by every `registered`; `sent_epoch` is the epoch of the last send.
+    epoch: u64,
+    sent_epoch: u64,
     scanning: Option<Scanning>,
     again: bool,
+    /// A scan of this process has finished.
+    scanned: bool,
     timer: Option<AbortHandle>,
 }
+
+/// Called after every finished scan (the daemon moves its phase to ready).
+pub type ScannedFn = Arc<dyn Fn() + Send + Sync>;
 
 struct Inner {
     scan: ScanFn,
     send: SendFn,
     interval: Duration,
     log: Log,
+    on_scanned: Mutex<Option<ScannedFn>>,
     state: Mutex<State>,
 }
 
 /// Scans, keeps the latest inventory and sends it: always after `registered`, otherwise only when
 /// its hash changed since the last send. One scan at a time (a rescan asked for during a scan runs
 /// once after it). A failed scan keeps the previous inventory. Cheap to clone (one shared state).
+///
+/// With a cached inventory ([`InventoryReporter::with_cached`]), `registered` sends that at once,
+/// without waiting for the scan; the scan's result follows when its hash differs.
 #[derive(Clone)]
 pub struct InventoryReporter {
     inner: Arc<Inner>,
@@ -297,16 +350,38 @@ impl InventoryReporter {
                 send,
                 interval,
                 log,
+                on_scanned: Mutex::new(None),
                 state: Mutex::new(State::default()),
             }),
         }
+    }
+
+    /// Start from the inventory a previous run persisted (`scanned_at_ms`: when it was scanned).
+    pub fn with_cached(self, payload: Option<InventoryPayload>, scanned_at_ms: i64) -> Self {
+        if let Some(p) = payload {
+            let mut st = self.state();
+            if st.latest.is_none() {
+                st.latest = Some(p);
+                st.latest_cached_at_ms = Some(scanned_at_ms);
+            }
+        }
+        self
+    }
+
+    /// Call `f` after every finished scan.
+    pub fn on_scanned(&self, f: ScannedFn) {
+        *self
+            .inner
+            .on_scanned
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(f);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.inner.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// First scan now (usually done before `registered` arrives), then every interval.
+    /// First scan now, then every interval.
     pub fn start(&self) {
         // Spawned by scan_once: it runs to the end without being awaited here.
         drop(self.scan_once());
@@ -340,22 +415,32 @@ impl InventoryReporter {
         self.state().last_sent_hash.clone()
     }
 
-    /// After `registered`: wait for a scan (the running one, or a first one), then always send.
+    /// A scan of this process has finished (the cached inventory, if any, is replaced).
+    pub fn has_scanned(&self) -> bool {
+        self.state().scanned
+    }
+
+    /// After `registered`: send the latest inventory now, the cached one included. Only with no
+    /// inventory at all does this wait for a scan (the running one, or a first one).
     pub async fn on_registered(&self) {
-        let running = {
+        let (running, have) = {
             let mut st = self.state();
             st.connected = true;
-            st.scanning.clone()
+            st.epoch += 1;
+            (st.scanning.clone(), st.latest.is_some())
         };
-        if let Some(s) = running {
-            s.await;
-        }
-        if self.state().latest.is_none() {
-            self.scan_once().await;
+        if !have {
+            if let Some(s) = running {
+                s.await;
+            }
+            if self.state().latest.is_none() {
+                self.scan_once().await;
+            }
         }
         let ready = {
             let st = self.state();
-            st.latest.is_some() && st.connected
+            // Not when a scan that finished meanwhile already sent in this connection.
+            st.latest.is_some() && st.connected && st.sent_epoch != st.epoch
         };
         if ready {
             self.send_latest();
@@ -369,6 +454,10 @@ impl InventoryReporter {
     /// Rescan (timer, SIGHUP, the trigger file); send when connected and the hash changed.
     pub async fn rescan(&self) {
         self.scan_once().await;
+        self.send_if_changed();
+    }
+
+    fn send_if_changed(&self) {
         let changed = {
             let st = self.state();
             st.connected
@@ -389,15 +478,23 @@ impl InventoryReporter {
                 return;
             };
             st.last_sent_hash = p.hash.to_string();
+            st.sent_epoch = st.epoch;
             // Once per distinct inventory, not on every reconnect's resend.
             let fresh = st.last_logged_hash != p.hash.as_str();
             if fresh {
                 st.last_logged_hash = p.hash.to_string();
             }
-            (p, fresh)
+            (p, fresh, st.latest_cached_at_ms)
         };
-        let (payload, fresh) = payload;
-        let summary = fresh.then(|| inventory_summary(&payload));
+        let (payload, fresh, cached_at) = payload;
+        let summary = fresh.then(|| match cached_at {
+            Some(at) => format!(
+                "inventory: sent the cached inventory ({} repos, scanned {}) while this start's scan runs",
+                payload.repos.len(),
+                age_text(crate::inventory::cache::now_ms() - at)
+            ),
+            None => inventory_summary(&payload),
+        });
         (self.inner.send)(payload);
         if let Some(line) = summary {
             (self.inner.log)(&line);
@@ -416,14 +513,36 @@ impl InventoryReporter {
             loop {
                 me.state().again = false;
                 let result = (me.inner.scan)().await;
-                let mut st = me.state();
-                match result {
-                    Ok(scan) => st.latest = Some(inventory_payload(&scan)),
-                    Err(e) => (me.inner.log)(&format!("inventory scan failed: {e}")),
+                let done = {
+                    let mut st = me.state();
+                    match result {
+                        Ok(scan) => {
+                            st.latest = Some(inventory_payload(&scan));
+                            st.latest_cached_at_ms = None;
+                            st.scanned = true;
+                        }
+                        Err(e) => (me.inner.log)(&format!("inventory scan failed: {e}")),
+                    }
+                    // Checked and cleared under one lock: a rescan asked for now is never lost.
+                    if !st.again {
+                        st.scanning = None;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                // A fresh result replaces what was sent (the cached inventory on a fresh start).
+                me.send_if_changed();
+                let cb = me
+                    .inner
+                    .on_scanned
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(cb) = cb {
+                    cb();
                 }
-                // Checked and cleared under one lock: a rescan asked for now is never lost.
-                if !st.again {
-                    st.scanning = None;
+                if done {
                     break;
                 }
             }
@@ -434,6 +553,20 @@ impl InventoryReporter {
         drop(st);
         tokio::spawn(run.clone());
         run
+    }
+}
+
+/// "3 minutes ago", for the cached-inventory line.
+pub fn age_text(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    if s < 90 {
+        format!("{s} s ago")
+    } else if s < 90 * 60 {
+        format!("{} min ago", s / 60)
+    } else if s < 48 * 3600 {
+        format!("{} h ago", s / 3600)
+    } else {
+        format!("{} days ago", s / 86_400)
     }
 }
 

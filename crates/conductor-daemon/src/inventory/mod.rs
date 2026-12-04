@@ -1,9 +1,9 @@
-//! `inventory` modules (MR-T11).
-//!
-//! Declared up front (MR-T02): fill the files in, don't edit this list.
+//! `inventory` modules (MR-T11; `cache` and `gitfiles`: the 2026-12-04 startup work).
 
+pub mod cache;
 pub mod capabilities;
 pub mod git;
+pub mod gitfiles;
 pub mod report;
 pub mod repos;
 pub mod version;

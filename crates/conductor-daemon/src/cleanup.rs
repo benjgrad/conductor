@@ -116,6 +116,60 @@ impl fmt::Display for KeepReason {
     }
 }
 
+impl KeepReason {
+    /// A short name for the pass's summary line ("kept 40 (31 too new, 9 ticket open)").
+    pub fn kind(&self) -> &'static str {
+        match self {
+            KeepReason::SessionRunning => "running here",
+            KeepReason::NoServerStatus(_) => "no server status",
+            KeepReason::TicketOpen { .. } => "ticket open",
+            KeepReason::TicketActive(_) => "ticket active",
+            KeepReason::TooNew { .. } => "too new",
+            KeepReason::TrackedChanges(_) => "uncommitted changes",
+            KeepReason::UntrackedFiles(_) => "untracked files",
+            KeepReason::NotOnRemote => "not on a remote",
+            KeepReason::NotAWorktree(_) => "not a worktree",
+            KeepReason::Git(_) => "git failed",
+        }
+    }
+}
+
+/// The pass's summary line: counts, the kept ones by reason, what was freed.
+pub fn summary_line(report: &PassReport) -> String {
+    let mut by: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for o in report.worktrees.values() {
+        if let WorktreeOutcome::Kept(r) = o {
+            *by.entry(r.kind()).or_default() += 1;
+        }
+    }
+    let mut kinds: Vec<(&str, usize)> = by.into_iter().collect();
+    kinds.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let breakdown = if kinds.is_empty() {
+        String::new()
+    } else {
+        let parts: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect();
+        format!(" ({})", parts.join(", "))
+    };
+    format!(
+        "removed {} worktrees and {} artifact dirs, kept {}{breakdown}, freed {} (trigger {})",
+        report.removed(),
+        report.artifacts_removed,
+        report.kept(),
+        human_bytes(report.freed_bytes),
+        report.trigger
+    )
+}
+
+/// The daemon's debug sink: `log` when `CONDUCTOR_DEBUG=1`, else nothing.
+pub fn debug_log(log: CleanupLog, enabled: bool) -> CleanupLog {
+    if enabled { log } else { Arc::new(|_: &str| {}) }
+}
+
+/// `CONDUCTOR_DEBUG=1` in this process's environment.
+pub fn debug_enabled() -> bool {
+    std::env::var("CONDUCTOR_DEBUG").is_ok_and(|v| v == "1")
+}
+
 /// The facts the rules before git need.
 #[derive(Debug, Clone)]
 pub struct GateFacts {
@@ -398,6 +452,9 @@ pub struct PassCtx {
     pub now_ms: i64,
     pub busy: BusyFn,
     pub log: CleanupLog,
+    /// Per-worktree lines ("kept wt/…: …"): the debug sink, so a root with a hundred worktrees
+    /// logs one summary line per pass.
+    pub debug: CleanupLog,
 }
 
 /// One worktree's outcome.
@@ -642,17 +699,10 @@ pub async fn run_pass(ctx: &PassCtx, status: &dyn StatusSource) -> PassReport {
             WorktreeOutcome::Removed { bytes } => {
                 log(&format!("removed {key} ({})", human_bytes(*bytes)))
             }
-            WorktreeOutcome::Kept(r) => log(&format!("kept {key}: {r}")),
+            WorktreeOutcome::Kept(r) => (ctx.debug)(&format!("cleanup: kept {key}: {r}")),
         }
     }
-    log(&format!(
-        "removed {} worktrees and {} artifact dirs, kept {}, freed {} (trigger {})",
-        report.removed(),
-        report.artifacts_removed,
-        report.kept(),
-        human_bytes(report.freed_bytes),
-        report.trigger
-    ));
+    log(&summary_line(&report));
     report
 }
 

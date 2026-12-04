@@ -341,13 +341,13 @@ async fn scan_inventory_reads_roots_from_config_json() {
 #[test]
 fn repo_warnings_no_roots_no_repos_or_a_repo_without_a_routable_remote() {
     assert_eq!(
-        repo_warnings(&[], &[]),
+        repo_warnings(&[], &[], 6),
         [
             "inventory: no repo roots configured, so no tickets can be routed here; run: conductor-daemon config roots <dir>"
         ]
     );
     assert_eq!(
-        repo_warnings(&[PathBuf::from("/a"), PathBuf::from("/b")], &[]),
+        repo_warnings(&[PathBuf::from("/a"), PathBuf::from("/b")], &[], 6),
         ["inventory: no git repos found under /a, /b (searched 6 levels deep)"]
     );
     let mut local = repo("/Users/ben/code/local", 'a');
@@ -355,7 +355,8 @@ fn repo_warnings_no_roots_no_repos_or_a_repo_without_a_routable_remote() {
     assert_eq!(
         repo_warnings(
             &[PathBuf::from("/Users/ben/code")],
-            &[repo(REPO, 'a'), local]
+            &[repo(REPO, 'a'), local],
+            6
         ),
         [
             "inventory: /Users/ben/code/local has no usable origin remote; tickets can't be routed to it"
@@ -450,4 +451,65 @@ async fn the_reporter_logs_the_summary_once_per_distinct_inventory_not_on_every_
     assert_eq!(l.len(), 2);
     assert!(l[1].contains("and 2 capabilities"), "{l:?}");
     r.stop();
+}
+
+/// PC115: a restart is routable at once. The cached inventory goes out on `registered` while this
+/// start's scan is still running; the fresh one follows only when it differs.
+#[tokio::test(start_paused = true)]
+async fn the_cached_inventory_is_sent_on_registered_without_waiting_for_the_scan() {
+    for same in [false, true] {
+        let fresh = InventoryScan {
+            repos: vec![repo(REPO, 'a')],
+            capabilities: vec![gh("2.50.0")],
+            git_identity_missing: false,
+        };
+        let cached = if same {
+            fresh.clone()
+        } else {
+            InventoryScan {
+                repos: vec![repo(REPO, 'b')],
+                ..fresh.clone()
+            }
+        };
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (g, f) = (gate.clone(), fresh.clone());
+        let scan_fn: ScanFn = Arc::new(move || {
+            let (g, f) = (g.clone(), f.clone());
+            Box::pin(async move {
+                g.notified().await;
+                Ok(f)
+            })
+        });
+        let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+        let out = sent.clone();
+        let send_fn: SendFn =
+            Arc::new(move |p: InventoryPayload| out.lock().unwrap().push(p.hash.to_string()));
+        let reporter = InventoryReporter::new(scan_fn, send_fn, Duration::from_secs(600), no_log())
+            .with_cached(Some(inventory_payload(&cached)), 0);
+        reporter.start();
+        // Returns although the scan is blocked.
+        tokio::time::timeout(Duration::from_secs(1), reporter.on_registered())
+            .await
+            .expect("on_registered waited for the scan");
+        let cached_hash = inventory_hash(&normalize_scan(&cached));
+        assert_eq!(*sent.lock().unwrap(), vec![cached_hash.clone()]);
+        assert!(!reporter.has_scanned());
+
+        gate.notify_one();
+        for _ in 0..100 {
+            if reporter.has_scanned() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(reporter.has_scanned());
+        let fresh_hash = inventory_hash(&normalize_scan(&fresh));
+        let want = if same {
+            vec![cached_hash]
+        } else {
+            vec![cached_hash, fresh_hash]
+        };
+        assert_eq!(*sent.lock().unwrap(), want, "same: {same}");
+        reporter.stop();
+    }
 }

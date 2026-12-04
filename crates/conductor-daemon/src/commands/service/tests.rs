@@ -758,6 +758,23 @@ fn task_restart_status_and_uninstall_never_elevate() {
     assert!(out.contains("state: Running"), "{out}");
     assert!(out.contains("daemon: running (pid 4242)"), "{out}");
     assert!(!out.contains("no daemon is running"), "{out}");
+    // No phase file yet: no phase line.
+    assert!(!out.contains("phase:"), "{out}");
+    // The running daemon's phase; a file left by another pid says nothing.
+    let phase = |pid| crate::phase::PhaseFile {
+        pid,
+        phase: crate::phase::Phase::Scanning,
+        since_ms: crate::inventory::cache::now_ms() - 40_000,
+    };
+    crate::phase::write_phase_file(&f.root, &phase(4242));
+    f.io = CapturedOutput::default();
+    assert_eq!(f.service(m, &["status"]), 0);
+    let out = f.io.out.join("\n");
+    assert!(out.contains("phase: scanning (for 4"), "{out}");
+    crate::phase::write_phase_file(&f.root, &phase(77));
+    f.io = CapturedOutput::default();
+    assert_eq!(f.service(m, &["status"]), 0);
+    assert!(!f.io.out.join("\n").contains("phase:"));
     assert!(out.contains(&f.unit_file(ServiceManager::ScheduledTask)));
     assert!(f.ctl.calls.contains(&format!(
         "powershell.exe -NoProfile -NonInteractive -Command (Get-ScheduledTask -TaskName '{TASK_NAME}' -ErrorAction Stop).State"

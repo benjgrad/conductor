@@ -58,6 +58,7 @@ fn sample_config() -> DaemonFileConfig {
         auto_update: true,
         // Likewise: the default cleanup settings are never written.
         cleanup: Default::default(),
+        inventory: Default::default(),
     }
 }
 

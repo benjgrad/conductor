@@ -444,6 +444,7 @@ async fn a_pass_removes_only_the_released_pushed_clean_old_worktree() {
     }
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = lines.clone();
+    let debug_lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let running = sid(7);
     let ctx = PassCtx {
         root: root.clone(),
@@ -457,6 +458,10 @@ async fn a_pass_removes_only_the_released_pushed_clean_old_worktree() {
         now_ms: now,
         busy: Arc::new(move |owners: &[String]| owners.contains(&running)),
         log: Arc::new(move |m: &str| sink.lock().unwrap().push(m.to_string())),
+        debug: {
+            let sink = debug_lines.clone();
+            Arc::new(move |m: &str| sink.lock().unwrap().push(m.to_string()))
+        },
     };
     let report = run_pass(&ctx, &FakeServer(server)).await;
     let log = lines.lock().unwrap().join("\n");
@@ -503,9 +508,16 @@ async fn a_pass_removes_only_the_released_pushed_clean_old_worktree() {
         log.contains(&format!("cleanup: removed wt/{}", sid(1))),
         "{log}"
     );
-    assert!(log.contains("HEAD is on no remote branch"), "{log}");
+    // Why each one stayed goes to the debug sink; the log gets one line with the reasons counted.
+    let debug = debug_lines.lock().unwrap().join("\n");
+    assert!(debug.contains("HEAD is on no remote branch"), "{debug}");
+    assert!(!log.contains("cleanup: kept wt/"), "{log}");
     assert!(
-        log.contains("cleanup: removed 1 worktrees and 1 artifact dirs, kept 7"),
+        log.contains(
+            "cleanup: removed 1 worktrees and 1 artifact dirs, kept 7 (1 no server status, \
+             1 not on a remote, 1 running here, 1 ticket open, 1 too new, 1 uncommitted changes, \
+             1 untracked files), freed "
+        ),
         "{log}"
     );
     assert!(report.freed_bytes > 4096);

@@ -445,17 +445,22 @@ fn icacls_fix_hint(path: &str, user_sid: &str) -> String {
     )
 }
 
-/// Whether an existing directory must be re-secured, from [`evaluate_win_acl`]'s verdict on it
-/// before any change (`pre`). Already owner-only → `Ok(false)`: never re-apply the DACL. Owned by
-/// Administrators (an elevated admin's new dirs) → `Ok(true)`. Anything else → the refusal.
+/// Whether an existing directory must be re-secured. `full`: [`evaluate_win_acl`]'s verdict with
+/// the access check (the rule the final assert applies); `owner`: its verdict on the owner alone.
+/// Already owner-only (`full` passes) → `Ok(false)`: never re-apply the DACL. Ours but not private
+/// yet (inherited, too open), or owned by Administrators (an elevated admin's new dirs) →
+/// `Ok(true)`. Another owner → the refusal.
 ///
 /// Why "never re-apply": `SetSecurityInfo` with an inheritable (OI)(CI) DACL re-propagates
 /// inheritance to **every descendant**. On the daemon root that is the whole `<root>\wt` (one full
 /// checkout per session, node_modules included): minutes of CPU on every start, before the daemon
 /// logs anything or connects (PC115, 2026-12).
-pub fn restrict_needed(pre: Option<AclError>) -> Result<bool, AclError> {
-    match pre {
-        None => Ok(false),
+pub fn restrict_needed(full: Option<AclError>, owner: Option<AclError>) -> Result<bool, AclError> {
+    if full.is_none() {
+        return Ok(false);
+    }
+    match owner {
+        None => Ok(true),
         Some(p)
             if p.reason == AclRefusal::ForeignOwner
                 && p.owner.as_deref() == Some(SID_ADMINISTRATORS) =>
@@ -1217,15 +1222,13 @@ mod imp {
         assert_type(dir, &meta, AclKind::Dir)?;
         if !created {
             let user = current_user_sid()?;
-            let pre = evaluate_win_acl(
-                &read_win_acl(dir)?,
-                &dir.display().to_string(),
-                &user,
-                false,
-            );
+            let acl = read_win_acl(dir)?;
+            let name = dir.display().to_string();
+            let full = evaluate_win_acl(&acl, &name, &user, true);
+            let owner = evaluate_win_acl(&acl, &name, &user, false);
             // Already private: leave it alone. Re-applying the DACL propagates through the whole
             // tree under it (see `restrict_needed`).
-            if !restrict_needed(pre)? {
+            if !restrict_needed(full, owner)? {
                 return assert_win32(dir, dir_opts());
             }
         }
@@ -1629,17 +1632,23 @@ mod tests {
     }
 
     #[test]
-    fn restrict_is_needed_only_for_an_administrators_owner() {
+    fn restrict_is_needed_unless_already_private_and_refused_for_another_owner() {
+        let open = AclError::new(AclRefusal::TooOpen, "too open");
+        let inherited = AclError::new(AclRefusal::Inherited, "inherits");
         // Already private: never re-secured (SetSecurityInfo would propagate through the tree).
-        assert_eq!(restrict_needed(None), Ok(false));
+        assert_eq!(restrict_needed(None, None), Ok(false));
+        // Ours but inheriting or too open: fixed once.
+        assert_eq!(restrict_needed(Some(inherited), None), Ok(true));
+        assert_eq!(restrict_needed(Some(open.clone()), None), Ok(true));
         let mut admin = AclError::new(AclRefusal::ForeignOwner, "owned by Administrators");
         admin.owner = Some(SID_ADMINISTRATORS.to_string());
-        assert_eq!(restrict_needed(Some(admin)), Ok(true));
+        assert_eq!(restrict_needed(Some(admin.clone()), Some(admin)), Ok(true));
         let mut other = AclError::new(AclRefusal::ForeignOwner, "owned by someone else");
         other.owner = Some(EVERYONE.to_string());
-        assert_eq!(restrict_needed(Some(other.clone())), Err(other));
-        let open = AclError::new(AclRefusal::TooOpen, "too open");
-        assert_eq!(restrict_needed(Some(open.clone())), Err(open));
+        assert_eq!(
+            restrict_needed(Some(other.clone()), Some(other.clone())),
+            Err(other)
+        );
     }
 
     fn names(dir: &Path) -> Vec<String> {
@@ -2068,7 +2077,7 @@ mod tests {
         #[test]
         fn mkdir_private_on_an_already_private_dir_is_a_cheap_no_op() {
             // The daemon root on every start: it is already private and holds every session's
-            // worktree. It must pass without being re-secured (restrict_needed(None) == false),
+            // worktree. It must pass without being re-secured (restrict_needed(None, _) == false),
             // so nothing propagates through what is under it.
             let tmp = private_tmp();
             let child = tmp.path().join("wt").join("one");

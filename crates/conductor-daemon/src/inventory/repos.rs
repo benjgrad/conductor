@@ -623,20 +623,29 @@ fn walk_and_read(opts: &ScanReposOptions, fs: &dyn ScanFs, progress: &Progress) 
     let mut new_repos = BTreeMap::new();
     let mut facts = Vec::new();
     let mut reused = 0usize;
-    for f in &discovery.repos {
-        let key = f.path.to_string_lossy().into_owned();
-        if let Some(c) = old_repos.as_ref().and_then(|o| o.get(&key))
-            && let Some(got) = c.reuse(fs)
-        {
-            facts.push((f.clone(), Ok(got.clone())));
-            new_repos.insert(key, c.clone());
-            reused += 1;
-            continue;
+    // Reuse what the cache can; read the rest in parallel (`CONCURRENCY` threads).
+    let mut slots: Vec<Option<RepoRead>> = Vec::with_capacity(discovery.repos.len());
+    let mut to_read: Vec<usize> = Vec::new();
+    for (i, f) in discovery.repos.iter().enumerate() {
+        let key = f.path.to_string_lossy();
+        match old_repos.as_ref().and_then(|o| o.get(key.as_ref())) {
+            Some(c) if c.reuse(fs).is_some() => {
+                slots.push(Some((Ok(c.facts.clone()), Some(c.clone()))));
+                reused += 1;
+            }
+            _ => {
+                slots.push(None);
+                to_read.push(i);
+            }
         }
-        let at = now_ms();
-        let (res, touched) = read_facts(fs, &f.dirs);
-        if let Ok(got) = &res {
-            new_repos.insert(key, CachedRepo::new(fs, &touched, at, got.clone()));
+    }
+    for (i, got) in read_in_parallel(fs, &discovery.repos, &to_read) {
+        slots[i] = Some(got);
+    }
+    for (f, slot) in discovery.repos.iter().zip(slots) {
+        let (res, cached) = slot.expect("every repo is reused or read");
+        if let Some(c) = cached {
+            new_repos.insert(f.path.to_string_lossy().into_owned(), c);
         }
         facts.push((f.clone(), res));
     }
@@ -649,6 +658,42 @@ fn walk_and_read(opts: &ScanReposOptions, fs: &dyn ScanFs, progress: &Progress) 
         facts,
         reused,
     }
+}
+
+/// One repo's facts (or why git must be asked), with its cache entry when they were read.
+type RepoRead = (Result<RepoFacts, Fallback>, Option<CachedRepo>);
+
+/// Read the facts of `repos[i]` for each `i` in `which`, on up to `CONCURRENCY` threads. Each
+/// result comes with its cache entry when the read succeeded.
+fn read_in_parallel(fs: &dyn ScanFs, repos: &[Found], which: &[usize]) -> Vec<(usize, RepoRead)> {
+    let read_one = |i: usize| {
+        let at = now_ms();
+        let (res, touched) = read_facts(fs, &repos[i].dirs);
+        let cached = res
+            .as_ref()
+            .ok()
+            .map(|got| CachedRepo::new(fs, &touched, at, got.clone()));
+        (i, (res, cached))
+    };
+    let threads = CONCURRENCY.min(which.len());
+    if threads <= 1 {
+        return which.iter().map(|&i| read_one(i)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let out = Mutex::new(Vec::with_capacity(which.len()));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                loop {
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&i) = which.get(n) else { break };
+                    let r = read_one(i);
+                    out.lock().unwrap_or_else(|e| e.into_inner()).push(r);
+                }
+            });
+        }
+    });
+    out.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Every reportable repo under the roots, sorted by path. Never fails for one bad repo.

@@ -633,3 +633,30 @@ fn a_rescan_reuses_unchanged_folders_and_repos() {
     let third = walk_and_read(&o, &fs, &Progress::default());
     assert_eq!(third.reused, 1);
 }
+
+#[test]
+fn repos_are_read_in_parallel_each_result_on_its_own_repo() {
+    let t = tree();
+    let repos: Vec<Found> = (0..20)
+        .map(|i| {
+            let d = t.root.join(format!("r{i}"));
+            file_repo(&d, &format!("r{i}"));
+            let Probe::Repo(dirs) = gitfiles::probe(&RealFs, &d) else {
+                panic!("r{i} is a repo")
+            };
+            Found { path: d, dirs }
+        })
+        .collect();
+    let which: Vec<usize> = (0..20).filter(|i| i % 3 != 0).collect();
+    let mut got = read_in_parallel(&RealFs, &repos, &which);
+    got.sort_by_key(|(i, _)| *i);
+    assert_eq!(got.iter().map(|(i, _)| *i).collect::<Vec<_>>(), which);
+    for (i, (res, cached)) in got {
+        let facts = res.unwrap();
+        assert_eq!(
+            facts.origin_url.as_deref(),
+            Some(format!("https://github.com/acme/r{i}.git").as_str())
+        );
+        assert_eq!(cached.unwrap().facts, facts);
+    }
+}

@@ -1,4 +1,3 @@
-# spikes/** is deliberately NOT a workspace member (M1-T00 throwaway code).
 packages:
   - packages/*
 

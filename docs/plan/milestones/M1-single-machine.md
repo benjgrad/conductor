@@ -52,7 +52,7 @@ Groups run in order A → A2 → B → C → D → D2 → E. Tasks within a grou
 ## Task details
 
 ### M1-T00 · Spike: driving Claude Code
-- **Scope**: throwaway script in `spikes/claude-driver/` (not shipped). Try headless `claude -p --output-format stream-json` with `--resume`, and the Claude Agent SDK. Find: how to get the session id, how to inject a structured `complete_state` / `ask_user` tool (MCP server exposed by the daemon vs. parsing), how to deliver an answer mid-session (stdin vs resume with new message), how to read cost/usage, how to restrict tools.
+- **Scope**: throwaway script in `spikes/claude-driver/` (not shipped; deleted 2026-12-04, in git history). Try headless `claude -p --output-format stream-json` with `--resume`, and the Claude Agent SDK. Find: how to get the session id, how to inject a structured `complete_state` / `ask_user` tool (MCP server exposed by the daemon vs. parsing), how to deliver an answer mid-session (stdin vs resume with new message), how to read cost/usage, how to restrict tools.
 - **Hard requirement** (workshop, PDF p.13): while waiting for an answer the Claude process stays alive but idle, and the daemon feeds the answer **into the live process**. A one-shot `claude -p` that can only `--resume` doesn't satisfy this on its own. Resume is the fallback for when the process is gone.
 - **Acceptance**: ADR-0005 written and accepted by Ben. It covers the `ClaudeDriver` shape T12 will pin: start, the session-id event, output stream, `complete_state` / `ask_user` delivery, live answer injection, spend, kill, and the tool allow-list. U-001, U-002 marked resolved with links. Any limits found are filed as U-### or TD-###. The spike scripts show each mechanism working against the real CLI/SDK.
 

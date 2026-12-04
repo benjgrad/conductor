@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Process-boundary fake `claude` (ADR-0005 §Fake Claude for E2E, items 1-5). Selected with
 // CONDUCTOR_CLAUDE_BIN, so the daemon's real driver, stream parser and outcome server all run.
-// Grown from spikes/claude-driver/fake-claude.mjs; fixes TD-001 (turn state and the cumulative
-// cost are keyed by session id and persisted, so `--resume` continues the script and the spend).
+// Grown from the M1 claude-driver spike's fake; fixes TD-001 (turn state and the cumulative cost
+// are keyed by session id and persisted, so `--resume` continues the script and the spend).
 //
 // 1. Requires the ADR's mode flags (-p, stream-json in/out, --verbose) and reads
 //    --session-id / --resume and --mcp-config (JSON string or file path).

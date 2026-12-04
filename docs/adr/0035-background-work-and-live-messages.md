@@ -13,7 +13,7 @@ A live message (ADR-0007) is written to the agent's stdin, and Claude Code reads
 - If an agent ended its turn to wait for a background job, the daemon took it as a turn without an outcome: it nudged, then parked the session as `no_outcome`.
 - The system prompt never mentioned background work.
 
-### Spike (claude 2.1.318, haiku; `spikes/claude-driver/g*-background*.mjs`, logs in `out/`)
+### Spike (claude 2.1.318, haiku; `spikes/claude-driver/g*-background*.mjs`, logs in `out/`; the spike was deleted 2026-12-04 and is in git history)
 - **a. Tools.**
   - The CLI has `TaskStop` (it stops a job) and no separate output tool. A background `Bash` call returns the path of an output file ("To check interim output, use Read on that file path"). The file is outside the worktree (`/tmp/claude-<uid>/…/tasks/<id>.output`), and Read is allowed on it even when Read is scoped to `Read(./**)` under `dontAsk` (g3).
   - `BashOutput`, `KillShell`, `TaskOutput` and an invented name in `--tools` / `--allowedTools` were silently dropped. The run went on, and `init.tools` listed only the real ones (g).

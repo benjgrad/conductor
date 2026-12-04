@@ -825,8 +825,7 @@ fn writes_stream_json_user_messages() {
 
 /// FR-2: the argv and the stdin lines match what the TS functions produce for the same inputs,
 /// byte for byte. The fixture was written by running the TS `buildClaudeArgs` / `userMessageLine`
-/// (a throwaway vitest file in `packages/daemon/src/claude`, `pnpm vitest run --project daemon
-/// <file>`); regenerate it the same way if the TS reference changes.
+/// before the TS daemon was deleted (MR-T18b); it is frozen and can no longer be regenerated.
 #[test]
 fn argv_and_user_lines_match_the_recorded_ts_output() {
     let fixture: Value = serde_json::from_str(

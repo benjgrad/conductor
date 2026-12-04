@@ -57,7 +57,7 @@
 | ID | Task | Depends on | Group | Migration | Status |
 |---|---|---|---|---|---|
 | MR-T00 | ADR-0026, this file, ROADMAP, `→ MR` marks in M2/MW, ADR amendment notes, tracking (U-112..116, B-005), freeze tag | — | A | — | done (PR #69, a9a04c8) |
-| MR-T01 | Spike `spikes/rust-daemon`: WS register + heartbeat; `rmcp` outcome tool called by real `claude -p`; Job Object tree kill on Windows | T00, B-005 | A | — | done (PR #74, 9bf630e; GO on WS, rmcp vs fake-claude, Job Objects; real-claude run passed 2026-11-02, U-113 resolved) |
+| MR-T01 | Spike `spikes/rust-daemon` (deleted 2026-12-04 with its workflow; in git history): WS register + heartbeat; `rmcp` outcome tool called by real `claude -p`; Job Object tree kill on Windows | T00, B-005 | A | — | done (PR #74, 9bf630e; GO on WS, rmcp vs fake-claude, Job Objects; real-claude run passed 2026-11-02, U-113 resolved) |
 | MR-T02 | Cargo workspace, toolchain pin, cargo CI gates + 3-OS matrix, `scripts/test-parity.js`, `PARITY.md` skeleton | T01 | B | — | done (board ticket 0a3cc07e; row corrected by MR-T11: the workspace, gates and PARITY.md are on main) |
 | MR-T03 | Protocol codegen (zod → JSON Schema → typify), JSON fixtures, two-sided round-trip + drift check; ports `resolveToolPolicy`, `canonicalRepo`, `cliVersionAtLeast` with shared vectors | T02 | B | — | done (board ticket, branch of this PR; TD-196..198) |
 | MR-T04 | `platform/`: spawn, kill-tree (+ Job Objects), procinfo, acl, shell, sysres, hook, git, fs; seam test | T02 | C | — | done (branch `mr-t04-platform`; Windows proven by the `daemon-rust` matrix on its PR; 10 PowerShell/CIM parser rows dropped, for Ben to OK) |

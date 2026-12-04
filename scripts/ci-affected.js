@@ -39,7 +39,7 @@ export const RUST_TRIGGERS = [
 /**
  * A change to any of these runs the e2e suite on a PR: everything the stack runs or is built from.
  * Left out, so skipped: docs (but the reference workflows), markdown, the web app (the suite is API
- * only), deploy/ (its own gate), spikes/ and the other workflows.
+ * only), deploy/ (its own gate) and the other workflows.
  */
 export const E2E_TRIGGERS = [
   'e2e/**',

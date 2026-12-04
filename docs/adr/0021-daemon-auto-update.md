@@ -84,7 +84,7 @@ The update trigger does not change meaning: `isOutdated` treats **any build othe
   - a new version that hangs without exiting and without reaching the server isn't rolled back; it shows as offline + outdated on the Machines page;
   - a machine with a long agent turn can lag a deploy by up to 6 h; protocol changes must stay additive for that window (they already are, 10-contracts §Machines protocol v2);
   - the orchestrator's code runs on users' machines without a per-update human look (same trust as install, stated above).
-- **Follow-ups:** M2-T18 (launcher, wake check), M2-T18b (contracts), M2-T18c (daemon updater), M2-T18d (orchestrator), M2-T18e (web); M2-T22 / T24 e2e cover an update and a rollback.
+- **Follow-ups:** M2-T18 (launcher, wake check), M2-T18b (contracts), M2-T18c (daemon updater, done as MR-T14a), M2-T18d (orchestrator, done 2026-12-04), M2-T18e (web); M2-T22 / T24 e2e cover an update and a rollback.
 
 ## Revisit when
 - someone other than the account owner hosts the orchestrator (then: signed builds);

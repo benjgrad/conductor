@@ -8,12 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { LatestDaemonSchema } from '@conductor/shared';
 import { SECURITY_HEADERS } from '../src/api/security.js';
 import {
   DAEMON_TARGETS,
   findDaemonBuild,
   findDaemonDist,
   isOutdated,
+  latestDaemonResponse,
   orchestratorVersion,
   parseTarballName,
   renderInstallScript,
@@ -389,6 +391,38 @@ describe('serveDistribution with a build', () => {
     expect(head.headers['content-length']).toBe(String(f.builds[LINUX].content.length));
   });
 
+  it('/downloads/latest.json names the build for ?os=&arch=, no-store (ADR-0021 §1)', async () => {
+    const r = await get(s.port, '/downloads/latest.json?os=linux&arch=x64');
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(r.headers['cache-control']).toBe('no-store');
+    const body = LatestDaemonSchema.parse(JSON.parse(r.body.toString('utf8')));
+    expect(body).toEqual({
+      version: VERSION,
+      file: FILE,
+      sha256: f.builds[LINUX].sha,
+      size: f.builds[LINUX].content.length,
+    });
+    const win = await get(s.port, '/downloads/latest.json?os=win32&arch=x64');
+    expect(LatestDaemonSchema.parse(JSON.parse(win.body.toString('utf8'))).file).toBe(
+      fileFor(WINDOWS),
+    );
+    const head = await get(s.port, '/downloads/latest.json?os=linux&arch=x64', 'HEAD');
+    expect(head.status).toBe(200);
+    expect(head.body.length).toBe(0);
+  });
+
+  it('/downloads/latest.json: 404 for an unknown platform, 400 without a query here', async () => {
+    for (const q of ['?os=linux&arch=ia32', '?os=plan9&arch=x64', '?os=linux']) {
+      const r = await get(s.port, `/downloads/latest.json${q}`);
+      expect(r.status, q).toBe(404);
+      expect(r.headers['cache-control'], q).toBe('no-store');
+    }
+    const r = await get(s.port, '/downloads/latest.json');
+    expect(r.status).toBe(400);
+    expect((JSON.parse(r.body.toString('utf8')) as { code: string }).code).toBe('bad_request');
+  });
+
   it('/downloads answers 404 for anything else, traversal included', async () => {
     for (const path of [
       '/downloads/../../etc/passwd',
@@ -423,9 +457,30 @@ describe('serveDistribution without a build (dev)', () => {
         expect(r.body.toString(), path).toContain('scripts/build-daemon-dist.sh');
       }
       expect((await get(s.port, `/downloads/${FILE}`)).status).toBe(404);
+      const latest = await get(s.port, '/downloads/latest.json?os=linux&arch=x64');
+      expect(latest.status).toBe(503);
+      expect(latest.headers['cache-control']).toBe('no-store');
+      expect(latest.body.toString()).toContain('scripts/build-daemon-dist.sh');
     } finally {
       await stop(s);
     }
+  });
+
+  it('latest.json without a query returns the only build when one is served', () => {
+    const build = {
+      version: VERSION,
+      target: LINUX,
+      file: FILE,
+      sha256: 'a'.repeat(64),
+      size: 1234,
+      path: '/nowhere',
+    };
+    const one: DaemonDist = { version: VERSION, builds: { [LINUX]: build } };
+    expect(latestDaemonResponse(one, new URLSearchParams())).toEqual({
+      status: 200,
+      body: { version: VERSION, file: FILE, sha256: 'a'.repeat(64), size: 1234 },
+    });
+    expect(latestDaemonResponse(one, new URLSearchParams('os=darwin&arch=arm64')).status).toBe(404);
   });
 
   it('without a Windows build, only /install.ps1 is 503, naming the missing target', async () => {

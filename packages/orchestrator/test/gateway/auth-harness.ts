@@ -10,6 +10,7 @@ import {
 } from '@conductor/shared';
 import { WebSocket } from 'ws';
 import { InMemoryBoardBus, InMemoryOutputBus } from '../../src/contracts.js';
+import type { DaemonDist } from '../../src/distribution.js';
 import { createEnrollmentToken, enrollMachine } from '../../src/gateway/enroll.js';
 import { createGateway, type DaemonGateway } from '../../src/gateway/index.js';
 import type { Db } from '../../src/main.js';
@@ -29,7 +30,7 @@ export interface Harness {
 export async function startGateway(
   db: Db,
   requireCredential: boolean,
-  opts: { closeGraceMs?: number } = {},
+  opts: { closeGraceMs?: number; daemonDist?: DaemonDist | null } = {},
 ): Promise<Harness> {
   const boardBus = new InMemoryBoardBus();
   const engine = new RecordingEngine(db, boardBus);

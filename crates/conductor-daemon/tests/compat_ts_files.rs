@@ -1,15 +1,10 @@
 //! MR-T05 FR-5: the Rust daemon reads the files the TS daemon wrote (`machine.json`,
-//! `config.json`, `state/daemon.json`), and writes files the TS daemon reads, so a machine
-//! upgrades in place without re-enrolling (ADR-0026 §4).
+//! `config.json`, `state/daemon.json`), so a machine upgrades from it in place without
+//! re-enrolling (ADR-0026 §4), and what the Rust daemon writes is the same document.
 //!
-//! - `tests/fixtures/ts/*` were written by the TS daemon's own code:
-//!   `UPDATE_TS_FIXTURES=1 pnpm vitest run --project daemon src/rust-compat.test.ts`
-//!   (`packages/daemon/src/rust-compat.test.ts`, which also checks they're still current).
-//! - `tests/fixtures/rust/*` are written here: `UPDATE_RUST_FIXTURES=1 cargo test -p
-//!   conductor-daemon --test compat_ts_files` regenerates them; otherwise this test checks they
-//!   are still what the Rust code writes. The TS test reads them.
-//!
-//! Both sides build the same sample content (keep it in step with `rust-compat.test.ts`).
+//! The TS daemon was deleted (MR-T18b). `tests/fixtures/ts/*` are frozen copies of what its own
+//! code wrote, kept because a machine still on it upgrades through `install.sh` and the Rust
+//! daemon must read its files; they can no longer be regenerated.
 
 use conductor_daemon::config::{
     DaemonFileConfig, RepoFileConfig, read_file_config, write_file_config,
@@ -239,33 +234,21 @@ fn reads_the_files_the_ts_daemon_wrote() {
 }
 
 #[test]
-fn the_rust_fixtures_are_what_the_rust_daemon_writes() {
+fn the_rust_daemon_writes_the_same_documents() {
     let tmp = private_tmp();
     let root = tmp.path().join("root");
     write_credential(&root, &sample_cred(), false).unwrap();
     write_file_config(&root, &sample_config()).unwrap();
     assert_sample_store(&build_store(&root.join("state").join("daemon.json")));
 
-    let rust = fixtures("rust");
     for (name, written) in [
         ("machine.json", root.join("machine.json")),
         ("config.json", root.join("config.json")),
         ("daemon.json", root.join("state").join("daemon.json")),
     ] {
-        let text = std::fs::read_to_string(&written).unwrap();
-        if std::env::var("UPDATE_RUST_FIXTURES").as_deref() == Ok("1") {
-            std::fs::write(rust.join(name), &text).unwrap();
-        }
-        let committed = std::fs::read_to_string(rust.join(name))
-            .unwrap()
-            .replace("\r\n", "\n");
+        // The same document as the TS daemon's (key order aside).
         assert_eq!(
-            committed, text,
-            "{name} (UPDATE_RUST_FIXTURES=1 regenerates it)"
-        );
-        // And the same document as the TS daemon's.
-        assert_eq!(
-            read_json(&rust.join(name)),
+            read_json(&written),
             read_json(&fixtures("ts").join(name)),
             "{name}"
         );

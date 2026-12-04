@@ -6,9 +6,9 @@
 //! synchronously, so a fact is on disk before the daemon acts on it (e.g. the Claude session id
 //! before spawning).
 //!
-//! The file is the TS file: camelCase keys, the same shapes. A file either daemon wrote is read by
-//! the other (tests/compat_ts_files.rs and `packages/daemon/src/rust-compat.test.ts`). Key order
-//! inside `sessions` and `repos` is sorted here, insertion order in TS; neither reader cares.
+//! The file is the deleted TS daemon's file: camelCase keys, the same shapes, so a machine
+//! upgrading from it keeps its state (tests/compat_ts_files.rs, against frozen TS-written
+//! fixtures). Key order inside `sessions` and `repos` is sorted here; the reader doesn't care.
 
 use conductor_protocol::{
     AlertPayload, AssistantResultPayload, DaemonToOrchestrator, PermissionRequestPayload,

@@ -3,7 +3,6 @@ node_modules
 **/node_modules
 .git
 .claude
-spikes
 **/dist
 **/*.tsbuildinfo
 coverage

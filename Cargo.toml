@@ -1,9 +1,8 @@
-# The Rust daemon workspace (ADR-0026 §6, MR-T02). Outside the pnpm workspace; spikes/rust-daemon
-# has its own [workspace] and stays out.
+# The Rust daemon workspace (ADR-0026 §6, MR-T02). Outside the pnpm workspace.
 #
 # Every crate MR uses is listed here and referenced by crates/conductor-daemon/Cargo.toml up front,
 # so Cargo.lock is resolved once and later tickets don't edit either file except to add a missing
-# dependency (or feature). Versions are the ones the MR-T01 spike proved (spikes/rust-daemon/README.md).
+# dependency (or feature). Versions started as the ones the MR-T01 spike proved.
 [workspace]
 resolver = "3"
 # crates/conductor-protocol/build is the protocol generator (MR-T03), a package of its own so it

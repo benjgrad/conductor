@@ -8,7 +8,7 @@
 ## Context
 The daemon has to run Claude Code unattended inside a session worktree. It needs to get the Claude session id, stream output to the orchestrator, receive the structured outcomes `complete_state {result}` and `ask_user {question}`, read spend, enforce the per-state tool allow-list, and kill the session. The workshop set a hard requirement ([06](../design/06-human-input.md)): while a question is pending, the Claude process **stays alive but idle**, and the answer is fed **into the live process**. `--resume` is only the fallback for when the process is gone.
 
-The M1-T00 spike ([spikes/claude-driver](../../spikes/claude-driver/README.md)) ran each mechanism against Claude Code 2.1.308 and Agent SDK 0.3.308:
+The M1-T00 spike (`spikes/claude-driver`, deleted 2026-12-04; in git history) ran each mechanism against Claude Code 2.1.308 and Agent SDK 0.3.308:
 
 - `claude -p --input-format stream-json --output-format stream-json --verbose` is a long-lived, bidirectional NDJSON session. After each turn's `result` the process idles until the next user message on stdin, and it exits 0 when stdin closes. A message written after a 20 s idle gap continued the same session.
 - The session id can be **pre-assigned** with `--session-id <uuid>`. `system/init` confirms it, but only after the first user message, and it repeats on every turn.

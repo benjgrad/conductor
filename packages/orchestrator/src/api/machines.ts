@@ -4,6 +4,9 @@ import {
   DAEMON_FEATURE_PERMISSION_MODE,
   EnrollRequestSchema,
   MACHINE_CANNOT_TAKE_MAX,
+  MACHINE_UPDATE_ALERTS_MAX,
+  MachineAlertKindSchema,
+  MachineUpdateAlertDtoSchema,
   UpdateMachineRequestSchema,
   type CleanupReport,
   type MachineCannotTake,
@@ -13,6 +16,7 @@ import {
   type MachineDetail,
   type MachineRepoDto,
   type MachineRow,
+  type MachineUpdateAlertDto,
   type OkResponse,
 } from '@conductor/shared';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
@@ -82,27 +86,51 @@ export function installCommandWindows(installUrl: string, token: string): string
 
 /**
  * The tokenless re-run of install.sh that upgrades a daemon in place, keeping its enrollment and
- * restarting an installed service. Stopgap until ADR-0021 auto-update (MR-T14); remove in MR-T18a.
+ * restarting an installed service. Daemons update themselves (ADR-0021), but one installed before
+ * MR-T14 has a launcher that can't roll back, so it stages builds without switching to them: this
+ * command is how such a machine gets the trial-v1 launcher. Remove in MR-T18a.
  */
 export function upgradeCommand(installUrl: string): string {
   return `curl -fsSL ${installUrl}${API_PATHS.installScript} | sh`;
 }
 
-/** The same for Windows PowerShell. Stopgap until ADR-0021 auto-update; remove in MR-T18a. */
+/** The same for Windows PowerShell (see `upgradeCommand`); remove in MR-T18a. */
 export function upgradeCommandWindows(installUrl: string): string {
   return `irm ${installUrl}${API_PATHS.installScriptWindows} | iex`;
 }
 
-type MachineListRow = MachineDbRow & { running_sessions: number; repo_count: number };
+type MachineListRow = MachineDbRow & {
+  running_sessions: number;
+  repo_count: number;
+  /** The open `update_failed` alerts' `detail`, newest first (ADR-0021 §3, M2-T18d). */
+  update_alerts: unknown[];
+};
 
 const MACHINE_SELECT =
   'SELECT m.*, ' +
   '(SELECT count(*)::int FROM session s WHERE s.machine_id = m.id ' +
   `AND ${SLOT_SESSION_SQL}) AS running_sessions, ` +
-  '(SELECT count(*)::int FROM machine_repo r WHERE r.machine_id = m.id) AS repo_count ' +
+  '(SELECT count(*)::int FROM machine_repo r WHERE r.machine_id = m.id) AS repo_count, ' +
+  "(SELECT coalesce(json_agg(a.detail ORDER BY a.created_at DESC, a.id DESC), '[]'::json) " +
+  'FROM (SELECT detail, created_at, id FROM machine_alert WHERE machine_id = m.id ' +
+  "AND kind = 'update_failed' AND cleared_at IS NULL " +
+  `ORDER BY created_at DESC, id DESC LIMIT ${MACHINE_UPDATE_ALERTS_MAX}) a) AS update_alerts ` +
   'FROM machine m WHERE m.account_id = $1';
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
+
+/** The stored `update_failed` details as DTOs; a row that doesn't parse is left out. */
+function updateAlerts(details: readonly unknown[] | null | undefined): MachineUpdateAlertDto[] {
+  const out: MachineUpdateAlertDto[] = [];
+  for (const d of details ?? []) {
+    const r = MachineUpdateAlertDtoSchema.safeParse({
+      ...(d as Record<string, unknown>),
+      kind: 'update_failed',
+    });
+    if (r.success) out.push(r.data);
+  }
+  return out;
+}
 
 /** The stored `last_cleanup`, or null when absent or not a CleanupReport. */
 function lastCleanup(v: unknown): CleanupReport | null {
@@ -120,7 +148,7 @@ function toMachineRow(
   installUrl: string | null,
 ): MachineRow {
   const outdated = isOutdated(m.daemon_version, servedVersion);
-  // Stopgap until ADR-0021 auto-update (MR-T14); remove in MR-T18a.
+  // For machines whose launcher predates auto-update (see `upgradeCommand`); remove in MR-T18a.
   const upgradable = outdated && m.revoked_at === null && installUrl !== null;
   return {
     id: m.id,
@@ -143,6 +171,7 @@ function toMachineRow(
     repo_exclusive: m.repo_exclusive,
     upgrade_command: upgradable ? upgradeCommand(installUrl) : null,
     upgrade_command_windows: upgradable ? upgradeCommandWindows(installUrl) : null,
+    update_alerts: updateAlerts(m.update_alerts),
     git_identity_missing: m.git_identity_missing,
     // 07 §Worktree cleanup: only from a daemon that reports `heartbeat.disk`.
     disk_free_mb: m.disk_total_mb == null ? null : m.disk_free_mb,
@@ -190,12 +219,14 @@ function toCapabilityDto(c: MachineCapabilityRow): MachineCapabilityDto {
 
 function toAlertDto(a: MachineAlertRow): MachineAlertDto {
   const detail = a.detail as Record<string, unknown>;
+  // The query takes only the session-level kinds; `update_failed` is MachineRow.update_alerts.
+  const kind = MachineAlertKindSchema.parse(a.kind);
   const files = Array.isArray(detail.files)
     ? detail.files.filter((f): f is string => typeof f === 'string')
     : [];
   return {
     id: a.id,
-    kind: a.kind,
+    kind,
     repo: str(detail.repo),
     session_id: a.session_id,
     files,
@@ -268,8 +299,8 @@ async function loadMachineDetail(
     [m.id],
   );
   const alerts = await db.query<MachineAlertRow>(
-    'SELECT * FROM machine_alert WHERE machine_id = $1 AND cleared_at IS NULL ' +
-      'ORDER BY created_at, id',
+    "SELECT * FROM machine_alert WHERE machine_id = $1 AND kind = 'git_tamper' " +
+      'AND cleared_at IS NULL ORDER BY created_at, id',
     [m.id],
   );
   const live = await db.query<{ session_id: string; ticket_id: string; title: string }>(

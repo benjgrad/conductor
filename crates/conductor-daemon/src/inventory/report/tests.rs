@@ -111,9 +111,9 @@ fn cap_string_is_the_ts_array_form() {
     assert_eq!(cap_string(&claude), r#"["claude","2.1.0"]"#);
 }
 
-/// `tests/fixtures/ts/inventory-payload.json` is written by the TS daemon
-/// (`UPDATE_TS_FIXTURES=1 pnpm vitest run --project daemon src/rust-compat.test.ts`): for each
-/// scan, Rust computes the same payload (order and hash) as TS.
+/// `tests/fixtures/ts/inventory-payload.json` was written by the TS daemon before its deletion
+/// (MR-T18b; it can't be regenerated): for each scan, Rust computes the same payload (order and
+/// hash) as TS did, so the orchestrator sees no inventory change when a machine upgrades.
 #[test]
 fn the_payload_and_hash_match_the_ts_vector() {
     let path =

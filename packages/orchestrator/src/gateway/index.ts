@@ -38,6 +38,7 @@ import {
 } from '../contracts.js';
 import { HttpGuard, httpSecurityFromEnv, type HttpSecurityOptions } from '../api/security.js';
 import { withTransaction } from '../db/index.js';
+import { isOutdated, servedVersion, targetFor, type DaemonDist } from '../distribution.js';
 import { SCRUBBED_PAYLOAD_SQL } from '../engine/outbox.js';
 import { skipPermissionsOn } from '../engine/skip-permissions.js';
 import { DefinitionCache, splitStep } from '../engine/rows.js';
@@ -108,6 +109,11 @@ export interface GatewayOptions {
    * (default CLOSE_GRACE_MS; at most 2 s, so a peer can't hold a closing socket open).
    */
   closeGraceMs?: number;
+  /**
+   * ADR-0021 §1 (M2-T18d): the daemon builds this orchestrator serves. An outdated daemon gets
+   * `update_available` for its platform's build right after `registered`. null / absent: none.
+   */
+  daemonDist?: DaemonDist | null;
 }
 
 /** `CONDUCTOR_AUTH=password` (ADR-0017 §Modes); unset = `local`. */
@@ -185,6 +191,7 @@ class Gateway implements DaemonGateway {
   private readonly guard: HttpGuard;
   private readonly requireCredential: boolean;
   private readonly closeGraceMs: number;
+  private readonly daemonDist: DaemonDist | null;
   private readonly defs = new DefinitionCache();
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   private readonly conns = new Set<Conn>();
@@ -203,6 +210,7 @@ class Gateway implements DaemonGateway {
     this.guard = new HttpGuard(deps.security ?? httpSecurityFromEnv());
     this.requireCredential = deps.requireCredential ?? requireCredentialFromEnv();
     this.closeGraceMs = deps.closeGraceMs ?? CLOSE_GRACE_MS;
+    this.daemonDist = deps.daemonDist ?? null;
   }
 
   // ------------------------------------------------------------------ lifecycle
@@ -714,6 +722,43 @@ class Gateway implements DaemonGateway {
         heartbeat_interval_ms: this.heartbeatIntervalMs,
       },
     });
+    await this.announceUpdate(conn, p);
+  }
+
+  /**
+   * ADR-0021 §1 (M2-T18d): after `registered`, an outdated daemon is told which build to fetch, a
+   * direct frame (no outbox, no ack; re-sent on every register, so idempotent). A daemon on the
+   * served build has its open `update_failed` alerts cleared: the update it was trying landed.
+   */
+  private async announceUpdate(conn: Conn, p: Msg<'register'>['payload']): Promise<void> {
+    const dist = this.daemonDist;
+    const served = servedVersion(dist);
+    if (dist === null || served === null) return;
+    if (!isOutdated(p.daemon_version, served)) {
+      await this.db.query(
+        `UPDATE machine_alert SET cleared_at = now()
+          WHERE machine_id = $1 AND account_id = $2 AND kind = 'update_failed'
+            AND cleared_at IS NULL`,
+        [p.machine_id, conn.accountId],
+      );
+      return;
+    }
+    const target = targetFor(p.os, p.arch);
+    const build = target === null ? undefined : dist.builds[target];
+    if (build === undefined) {
+      this.log(`no daemon build for ${p.os}/${p.arch} (${p.machine_id}); no update_available`);
+      return;
+    }
+    if (!this.live(conn)) return;
+    this.reply(conn, {
+      type: 'update_available',
+      msg_id: randomUUID(),
+      seq: null,
+      session_id: null,
+      fencing_token: null,
+      payload: { version: build.version, file: build.file, sha256: build.sha256, size: build.size },
+    });
+    this.log(`update_available ${build.version} → ${p.machine_id} (on ${p.daemon_version})`);
   }
 
   private async onHeartbeat(conn: Conn, machineId: string, msg: Msg<'heartbeat'>): Promise<void> {
@@ -722,12 +767,23 @@ class Gateway implements DaemonGateway {
     const tokens = p.sessions.map((s) => String(s.fencing_token));
     const { stale, held, machine } = await withTransaction(this.db, async (tx) => {
       // M2-T09b: a revoked machine never comes back online, and renews no lease.
+      // ADR-0021 §2.2 (M2-T18d): a daemon draining for an update shows as `draining`, and the
+      // claim (online machines only) grants it nothing; a heartbeat without it is `online` again.
       const m = await tx.query<{ name: string | null; hostname: string; account_id: string }>(
         `UPDATE machine SET cpu_free = $2, mem_free_mb = $3, disk_free_mb = $4,
-                last_heartbeat_at = now(), status = 'online', updated_at = now()
+                last_heartbeat_at = now(),
+                status = CASE WHEN $5::boolean THEN 'draining'::machine_status
+                              ELSE 'online'::machine_status END,
+                updated_at = now()
           WHERE id = $1 AND revoked_at IS NULL
           RETURNING name, hostname, account_id`,
-        [machineId, Math.floor(p.cpu_free), p.mem_free_mb, p.disk_free_mb],
+        [
+          machineId,
+          Math.floor(p.cpu_free),
+          p.mem_free_mb,
+          p.disk_free_mb,
+          p.draining !== undefined,
+        ],
       );
       const machine = m.rows[0] ?? null;
       // 07 §Worktree cleanup: the disk and the last cleanup pass (a newer daemon only).

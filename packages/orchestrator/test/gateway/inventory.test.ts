@@ -146,18 +146,29 @@ describe('inventory ingest', () => {
 });
 
 describe('alert ingest', () => {
-  it('drops an update_failed alert until M2-T18d, without consuming its seq', async () => {
+  it('stores an update_failed alert machine-level, once per seq, without a card event', async () => {
     const { d } = await daemon();
-    d.alert(1, {
-      kind: 'update_failed',
+    const failed = {
+      kind: 'update_failed' as const,
       version: '0.3.0',
-      stage: 'trial',
+      stage: 'trial' as const,
       error: 'exited 1 twice',
       at: ALERT.at,
-    });
-    d.alert(1, ALERT);
+    };
+    d.alert(1, failed);
+    d.alert(1, ALERT); // the same seq again: already processed
+    d.alert(2, failed);
     await d.settle();
-    expect((await alerts(d.machineId)).map((a) => a.kind)).toEqual(['git_tamper']);
+    const rows = await alerts(d.machineId);
+    expect(rows).toHaveLength(2);
+    for (const r of rows) {
+      expect(r).toMatchObject({
+        kind: 'update_failed',
+        session_id: null,
+        detail: { version: '0.3.0', stage: 'trial', error: 'exited 1 twice', at: ALERT.at },
+      });
+    }
+    expect(h!.boardBus.published.filter((e) => e.type === 'card.upserted')).toEqual([]);
   });
 
   it('stores one row per seq; a replayed seq adds none; no session = no card event', async () => {

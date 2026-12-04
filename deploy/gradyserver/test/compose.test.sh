@@ -119,7 +119,7 @@ check "Dockerfile: USER comes after the last COPY" test \
   "$(grep -n '^COPY' <<<"$dockerfile" | tail -n 1 | cut -d: -f1)"
 
 dockerignore="$(cat "$REPO/.dockerignore")"
-for entry in node_modules .git .claude spikes '\*\*/dist' '\.env\*' '\.npmrc'; do
+for entry in node_modules .git .claude '\*\*/dist' '\.env\*' '\.npmrc'; do
   check ".dockerignore has ${entry//\\/}" has "$dockerignore" "^$entry$"
 done
 check ".dockerignore keeps e2e/ (tsc -b references it)" lacks "$dockerignore" '^e2e'

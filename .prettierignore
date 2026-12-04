@@ -2,11 +2,10 @@ node_modules/
 dist/
 coverage/
 .pgdata/
-spikes/
 docs/
 .claude/
 pnpm-lock.yaml
 *.md
 packages/shared/protocol-json/
-# MR-T05: files the TS and Rust daemons wrote, byte for byte
+# MR-T05: files the TS daemon wrote, byte for byte (frozen)
 crates/conductor-daemon/tests/fixtures/

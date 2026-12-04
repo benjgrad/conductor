@@ -744,7 +744,7 @@ The ledger of ADR-0026 §3. Every test case of the frozen TS daemon (`packages/d
 | TS case | Rust |
 |---|---|
 | rust-compat.test.ts › Rust daemon file compatibility (MR-T05) › the TS fixtures are what the TS daemon writes | crates/conductor-daemon/tests/compat_ts_files.rs::reads_the_files_the_ts_daemon_wrote |
-| rust-compat.test.ts › Rust daemon file compatibility (MR-T05) › reads the machine.json, config.json and store the Rust daemon wrote | crates/conductor-daemon/tests/compat_ts_files.rs::the_rust_fixtures_are_what_the_rust_daemon_writes |
+| rust-compat.test.ts › Rust daemon file compatibility (MR-T05) › reads the machine.json, config.json and store the Rust daemon wrote | crates/conductor-daemon/tests/compat_ts_files.rs::the_rust_daemon_writes_the_same_documents |
 | rust-compat.test.ts › Rust inventory payload compatibility (MR-T11) › the TS inventory vector is what the TS daemon computes | crates/conductor-daemon/src/inventory/report/tests.rs::the_payload_and_hash_match_the_ts_vector |
 
 ### sysinfo.test.ts

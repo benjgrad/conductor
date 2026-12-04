@@ -17,6 +17,7 @@ import {
   orchestratorVersion,
   serveDistribution,
   servedVersion,
+  type DaemonDist,
 } from './distribution.js';
 import { seedAllAccounts } from './engine/seed.js';
 import { parsePushConfig, type PushConfig } from './push/config.js';
@@ -82,6 +83,8 @@ export type CreateGateway = (deps: {
   engine: EngineService;
   boardBus: BoardBus;
   outputBus: OutputBus;
+  /** ADR-0021 (M2-T18d): the served daemon builds, for `update_available`; absent = none. */
+  daemonDist?: DaemonDist | null;
 }) => GatewayHandle;
 
 /** M1-T08. REST + SSE (Fastify). `server` exists before `listen` so the gateway can attach. */
@@ -282,6 +285,8 @@ export async function main(opts: MainOptions = {}): Promise<Orchestrator> {
   const orchestrator = composeOrchestrator(
     {
       ...factories,
+      // ADR-0021 §1 (M2-T18d): the gateway announces the served build to outdated daemons.
+      createGateway: (deps) => factories.createGateway({ ...deps, daemonDist: dist }),
       createApi: (deps) => {
         const api = factories.createApi({
           ...deps,

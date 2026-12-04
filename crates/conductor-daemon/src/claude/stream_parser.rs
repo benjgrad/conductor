@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     fn background_tasks_changed_reports_how_many_jobs_run_and_stays_debug_output() {
-        // Shape from claude 2.1.318 (spikes/claude-driver/out/g-background.ndjson).
+        // Shape from claude 2.1.318 (recorded by the M1 claude-driver spike).
         let one = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1eelwpcm","task_type":"local_bash","description":"Sleep"}],"session_id":"s"}"#;
         assert_eq!(
             parse_stream_line(one),

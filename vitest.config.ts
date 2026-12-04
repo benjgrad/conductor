@@ -121,7 +121,7 @@ export default defineConfig({
     // of the CPUs, so parallel worktrees and agents queue instead of starving each other.
     globalSetup: ['./scripts/test-slot-setup.js'],
     maxWorkers: workersPerSlot(),
-    exclude: [...EXCLUDE, 'spikes/**'],
+    exclude: EXCLUDE,
     projects: [
       ...pkg('shared', ['src/**/*.test.ts']),
       // test/** holds DB integration tests and the per-run test database helper (test/db.ts).

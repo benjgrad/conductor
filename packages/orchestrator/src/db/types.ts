@@ -166,9 +166,12 @@ export interface MachineAlertRow {
   machine_id: string;
   account_id: string;
   session_id: string | null;
-  /** CHECK on MachineAlertKind (`git_tamper`). */
-  kind: MachineAlertKind;
-  /** `git_tamper`: `{repo, files}`. */
+  /**
+   * CHECK on MachineAlertKind (`git_tamper`, session-level) plus the machine-level
+   * `update_failed` (ADR-0021 §3, M2-T18d; listed as MachineRow.update_alerts).
+   */
+  kind: MachineAlertKind | 'update_failed';
+  /** `git_tamper`: `{repo, files, at}`; `update_failed`: `{version, stage, error, at}`. */
   detail: JsonObject;
   created_at: Date;
   cleared_at: Date | null;

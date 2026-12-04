@@ -9,6 +9,8 @@ import {
   DAEMON_TARBALL_RE,
   DAEMON_VERSION_RE,
   daemonTarballMatches,
+  LATEST_DAEMON_FILE,
+  LatestDaemonSchema,
 } from '@conductor/shared';
 import { SECURITY_HEADERS } from './api/security.js';
 
@@ -20,6 +22,9 @@ import { SECURITY_HEADERS } from './api/security.js';
 //   GET /install.sh        assets/install.sh.tmpl filled with the public URL, the version and every
 //                          target's file and SHA-256; it picks one by `uname`
 //   GET /install.ps1       the same for Windows PowerShell, assets/install.ps1.tmpl (MW-T11)
+//   GET /downloads/latest.json?os=&arch=
+//                          the build for that platform, `LatestDaemonSchema` (ADR-0021 §1: what a
+//                          daemon closed with 4005 fetches); `no-store`
 //   GET /downloads/:file   exactly the served tarballs and their .sha256 files, nothing else
 //   GET /healthz           {ok, db, version}; 503 when the DB ping fails
 // They skip Fastify's hooks (rate limit, Host check): they are public by design, and nginx's
@@ -318,7 +323,57 @@ export interface DistributionOptions {
 
 type RequestListener = (req: IncomingMessage, res: ServerResponse) => void;
 
+/** What `GET /downloads/latest.json` answers: a status and a JSON body (or the 503 dev hint). */
+export type LatestResponse =
+  | { status: 200; body: { version: string; file: string; sha256: string; size: number } }
+  | { status: 400 | 404; body: { code: string; message: string } }
+  | { status: 503; hint: string };
+
+/**
+ * ADR-0021 §1 / M2-T18d: the build `latest.json` names. `?os=&arch=` (the daemon's
+ * `register.os`/`arch`) picks the target; with neither, the only served build. Pure.
+ */
+export function latestDaemonResponse(
+  dist: DaemonDist | null,
+  query: URLSearchParams,
+): LatestResponse {
+  if (dist === null) return { status: 503, hint: NO_BUILD_HINT };
+  const os = query.get('os');
+  const arch = query.get('arch');
+  let build: DaemonBuild | undefined;
+  if (os === null && arch === null) {
+    const all = Object.values(dist.builds);
+    if (all.length !== 1) {
+      return {
+        status: 400,
+        body: {
+          code: 'bad_request',
+          message: 'several daemon builds are served: pass os and arch',
+        },
+      };
+    }
+    build = all[0];
+  } else {
+    const target = os === null || arch === null ? null : targetFor(os, arch);
+    build = target === null ? undefined : dist.builds[target];
+  }
+  if (build === undefined) {
+    return {
+      status: 404,
+      body: { code: 'not_found', message: 'no daemon build is served for this platform' },
+    };
+  }
+  const body = LatestDaemonSchema.parse({
+    version: build.version,
+    file: build.file,
+    sha256: build.sha256,
+    size: build.size,
+  });
+  return { status: 200, body };
+}
+
 const DOWNLOADS_PREFIX = API_PATHS.daemonDownload('');
+const LATEST_PATH = API_PATHS.daemonDownload(LATEST_DAEMON_FILE);
 
 const NO_BUILD_HINT =
   'no daemon tarball is built: run scripts/build-daemon-dist.sh ' +
@@ -426,6 +481,30 @@ export function serveDistribution(server: Server, opts: DistributionOptions): vo
           JSON.stringify({ ok, db: ok, version: opts.version }),
         ),
       );
+      return;
+    }
+    if (rawPath === LATEST_PATH) {
+      const r = latestDaemonResponse(
+        dist,
+        new URL(req.url ?? '/', 'http://localhost').searchParams,
+      );
+      if (r.status === 503) {
+        send(
+          req,
+          res,
+          503,
+          { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+          r.hint,
+        );
+      } else {
+        send(
+          req,
+          res,
+          r.status,
+          { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+          JSON.stringify(r.body),
+        );
+      }
       return;
     }
     const script = scripts.get(rawPath);

@@ -124,8 +124,6 @@ export async function ingestAlert(
   seq: number,
   payload: AlertPayload,
 ): Promise<BoardSseEvent[]> {
-  // M2-T18d stores update_failed (ADR-0021 §3); until then it is dropped, its seq not consumed.
-  if (payload.kind !== 'git_tamper') return [];
   return withTransaction(db, async (tx) => {
     const fresh = await tx.query(
       `UPDATE machine SET last_seq = $2
@@ -134,6 +132,25 @@ export async function ingestAlert(
       [scope.machineId, seq, scope.accountId],
     );
     if (fresh.rowCount === 0) return [];
+    if (payload.kind === 'update_failed') {
+      // ADR-0021 §3 (M2-T18d): machine-level, no card; listed as MachineRow.update_alerts until the
+      // machine registers on the served build.
+      await tx.query(
+        `INSERT INTO machine_alert (machine_id, account_id, session_id, kind, detail)
+         VALUES ($1, $2, NULL, 'update_failed', $3)`,
+        [
+          scope.machineId,
+          scope.accountId,
+          JSON.stringify({
+            version: payload.version,
+            stage: payload.stage,
+            error: payload.error,
+            at: payload.at,
+          }),
+        ],
+      );
+      return [];
+    }
     let sessionId: string | null = null;
     if (payload.session_id !== undefined) {
       const s = await tx.query(

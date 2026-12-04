@@ -161,8 +161,18 @@ export class FakeDaemon {
     });
   }
 
-  heartbeat(sessions: { session_id: string; fencing_token: number }[] = []): void {
-    this.machine('heartbeat', { cpu_free: 6.5, mem_free_mb: 12000, disk_free_mb: 90000, sessions });
+  /** `draining`: ADR-0021 §2.2, the daemon is draining for an update to that version. */
+  heartbeat(
+    sessions: { session_id: string; fencing_token: number }[] = [],
+    draining?: { reason: 'update'; version: string },
+  ): void {
+    this.machine('heartbeat', {
+      cpu_free: 6.5,
+      mem_free_mb: 12000,
+      disk_free_mb: 90000,
+      sessions,
+      ...(draining === undefined ? {} : { draining }),
+    });
   }
 
   repoInventory(

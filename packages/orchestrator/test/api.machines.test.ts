@@ -224,6 +224,20 @@ describe('list, detail, rename, revoke', () => {
               ($1, $2, 'git_tamper', '{"repo": "github.com/org/app", "files": ["x"]}', now())`,
       [id, a.accountId],
     );
+    // M2-T18d: update_failed rows are MachineRow.update_alerts (newest first), never detail.alerts.
+    await db.pool.query(
+      `INSERT INTO machine_alert (machine_id, account_id, kind, detail, created_at, cleared_at)
+       VALUES ($1, $2, 'update_failed', $3, now() - interval '1 minute', NULL),
+              ($1, $2, 'update_failed', $4, now(), NULL),
+              ($1, $2, 'update_failed', $5, now(), now())`,
+      [
+        id,
+        a.accountId,
+        { version: '0.1.1', stage: 'download', error: 'eof', at: '2026-12-04T09:00:00.000Z' },
+        { version: '0.1.2', stage: 'trial', error: 'exit 1', at: '2026-12-04T10:00:00.000Z' },
+        { version: '0.1.0', stage: 'verify', error: 'sha', at: '2026-12-04T08:00:00.000Z' },
+      ],
+    );
 
     const res = await api.send('GET', API_PATHS.machine(id), as(a));
     expect(res.status).toBe(200);
@@ -247,6 +261,14 @@ describe('list, detail, rename, revoke', () => {
     expect(detail.alerts).toMatchObject([
       { kind: 'git_tamper', repo: 'github.com/org/app', session_id: null, files: ['.git/config'] },
     ]);
+    expect(detail.update_alerts?.map((u) => u.version)).toEqual(['0.1.2', '0.1.1']);
+    expect(detail.update_alerts?.[0]).toEqual({
+      kind: 'update_failed',
+      version: '0.1.2',
+      stage: 'trial',
+      error: 'exit 1',
+      at: '2026-12-04T10:00:00.000Z',
+    });
     expect(detail.live_sessions).toEqual([]);
   });
 

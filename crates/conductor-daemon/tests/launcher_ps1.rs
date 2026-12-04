@@ -297,6 +297,33 @@ mod launcher_ps1 {
         assert_eq!(done(&r), ["78"], "the daemon ran to its own exit");
     }
 
+    /// The watchdog may start a second launcher once conhost --headless has ended: it exits at
+    /// once and leaves the running launcher and its daemon alone. Both record their pid.
+    #[test]
+    #[ignore = "flaky: see FLAKY.md"]
+    fn a_second_launcher_exits_while_one_runs() {
+        let r = setup_with(&["sleep:4000".to_string(), "78".to_string()]);
+        let mut first = launcher(&r).spawn().unwrap();
+        wait_for_calls(&r, 1);
+        let logs = r.root.join("logs");
+        assert_eq!(
+            std::fs::read_to_string(logs.join("launcher.pid"))
+                .unwrap()
+                .trim(),
+            first.id().to_string()
+        );
+        assert_eq!(launch(&r), 0, "the second launcher exits at once");
+        assert_eq!(calls(&r).len(), 1, "no second daemon");
+        let log = std::fs::read_to_string(logs.join("launcher.log")).unwrap();
+        assert!(
+            log.contains("another launcher is running; exiting"),
+            "{log}"
+        );
+        assert_eq!(first.wait().unwrap().code(), Some(78));
+        assert_eq!(done(&r), ["78"]);
+        assert!(!logs.join("launcher.pid").exists());
+    }
+
     #[test]
     #[ignore = "flaky: see FLAKY.md"]
     fn a_switched_current_junction_takes_effect_on_the_restart() {

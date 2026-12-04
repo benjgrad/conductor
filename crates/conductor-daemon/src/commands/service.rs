@@ -25,15 +25,20 @@
 //! - Windows (MR-T13c): a per-user Scheduled Task, `conductor-daemon`, at this user's logon
 //!   (InteractiveToken, LeastPrivilege: no admin), defined by `<root>\service\conductor-daemon.task.xml`
 //!   (UTF-16, what `schtasks /XML` reads). It runs `<root>\bin\conductor-launch.ps1`
-//!   (`assets/conductor-launch.ps1`, U-114's stopgap) in a hidden PowerShell. Task Scheduler can't
+//!   (`assets/conductor-launch.ps1`, U-114's stopgap) in PowerShell under `conhost.exe --headless`
+//!   ([`TASK_HOST`]): Windows Terminal, Windows 11's default terminal, ignores `-WindowStyle
+//!   Hidden` and shows a window the user can close (PC115, 2026-12-03/04). Task Scheduler can't
 //!   exclude an exit code, so the restart policy lives in that launcher: 0 and 78 stop, 75 and
 //!   crashes restart. It sets `CONDUCTOR_SUPERVISED=schtasks` and `CONDUCTOR_ROOT`; PATH is the
 //!   user's own (a logon task gets it). Logs: `<root>\logs\daemon.log` (stderr; the previous run
 //!   in `daemon.log.1`), `daemon.out.log`, `launcher.log`. Stopping the task (`schtasks /End`,
 //!   restart, uninstall, logoff) is TerminateProcess: no console event reaches the daemon (U-108),
-//!   so a stop is never graceful (TD-190). The launcher has no console and starts the daemon in its
-//!   own hidden one, so a console control event can't take the launcher down with the daemon; the
-//!   daemon exits 0xC000013A after one, which restarts. A watchdog trigger (every
+//!   so a stop is never graceful (TD-190). The launcher has no console and starts the daemon with
+//!   `CREATE_NO_WINDOW`, in a console of its own with no window, so a console control event can't
+//!   take the launcher down with the daemon; the daemon exits 0xC000013A after one, which restarts.
+//!   The launcher is single-instance (a named mutex) and writes `logs\launcher.pid`, which `/End`
+//!   may not reach once conhost has exited, so `restart` and `uninstall` kill it by pid. A
+//!   watchdog trigger (every
 //!   [`WATCHDOG_INTERVAL`], `IgnoreNew`) brings a dead launcher back; on a deliberate stop (0, 78)
 //!   the launcher disables the task, and `install` and `restart` enable it again. `status` reports
 //!   whether the daemon process (`logs\daemon.pid`) is running, not only the task's state.
@@ -53,6 +58,10 @@ pub const LAUNCHER: &str = include_str!("../../assets/conductor-launch.sh");
 
 /// The Windows launcher (U-114 stopgap, MR-T13c): `<root>\bin\conductor-launch.ps1`.
 pub const LAUNCHER_PS1: &str = include_str!("../../assets/conductor-launch.ps1");
+
+/// The Scheduled Task's program: the launcher's PowerShell runs under a windowless console host
+/// (see [`render_task_xml`]). Task Scheduler expands `%SystemRoot%`.
+pub const TASK_HOST: &str = r"%SystemRoot%\System32\conhost.exe";
 
 /// The Scheduled Task's name (in the root folder of this user's tasks).
 pub const TASK_NAME: &str = "conductor-daemon";
@@ -302,9 +311,11 @@ pub fn launcher_ps1_path(root: &str) -> String {
 ///   undo it.
 /// - `RestartOnFailure` is only a backstop for PowerShell failing to start: the launcher restarts
 ///   the daemon itself (Task Scheduler can't tell 78 from a crash).
-/// - The host is `powershell.exe -WindowStyle Hidden`, not `conhost.exe --headless`: it is
-///   documented and on every supported Windows, at the cost of a brief console flash at logon.
-///   The daemon keeps a (hidden) console, so Ctrl-Break rescan still works.
+/// - The program is [`TASK_HOST`] `--headless powershell.exe …`, not `powershell.exe -WindowStyle
+///   Hidden`: Windows Terminal (Windows 11's default terminal) ignores `-WindowStyle Hidden` and
+///   opens a visible, empty window; closing it sent CTRL_CLOSE to the launcher and the daemon
+///   (PC115, 2026-12-03/04). `conhost --headless` (Windows 10 1809+) never creates a window. The
+///   daemon still gets a console of its own (`CREATE_NO_WINDOW`), so Ctrl-Break rescan works.
 pub fn render_task_xml(t: &TaskInputs) -> Result<String, String> {
     if t.root.contains('"') {
         return Err(format!(
@@ -314,7 +325,7 @@ pub fn render_task_xml(t: &TaskInputs) -> Result<String, String> {
     }
     let sid = xml(&t.user_sid);
     let args = xml(&format!(
-        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
+        "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
         launcher_ps1_path(&t.root)
     ));
     let home = xml(&t.home);
@@ -370,7 +381,7 @@ pub fn render_task_xml(t: &TaskInputs) -> Result<String, String> {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>powershell.exe</Command>
+      <Command>{TASK_HOST}</Command>
       <Arguments>{args}</Arguments>
       <WorkingDirectory>{home}</WorkingDirectory>
     </Exec>
@@ -506,11 +517,15 @@ struct Ctx<'d, 'a> {
 
 /// `tasklist /FO CSV /NH` output → true if it lists `conductor-daemon.exe`.
 fn tasklist_has_daemon(stdout: &str) -> bool {
-    stdout.lines().any(|l| {
-        l.trim_start()
-            .to_ascii_lowercase()
-            .starts_with("\"conductor-daemon.exe\"")
-    })
+    tasklist_has(stdout, "conductor-daemon.exe")
+}
+
+/// `tasklist /FO CSV /NH` output → true if it lists `image` (case-insensitive).
+fn tasklist_has(stdout: &str, image: &str) -> bool {
+    let want = format!("\"{}\"", image.to_ascii_lowercase());
+    stdout
+        .lines()
+        .any(|l| l.trim_start().to_ascii_lowercase().starts_with(&want))
 }
 
 impl Ctx<'_, '_> {
@@ -882,10 +897,26 @@ impl Ctx<'_, '_> {
         (r.status == Some(0) && tasklist_has_daemon(&r.stdout)).then_some(pid)
     }
 
-    /// After `/End`: kill the daemon the launcher started if it outlived the launcher, by the pid
-    /// the launcher wrote, only if that pid is still a `conductor-daemon.exe` (pids are reused).
-    /// Ungraceful, as `/End` itself (U-108, TD-190). Failures are ignored.
+    /// After `/End`: kill the launcher if it is still running (under `conhost --headless` the
+    /// task's own process may have ended when the launcher detached from its console, so `/End`
+    /// doesn't reach it), first, so it can't restart the daemon; then the daemon, if it outlived
+    /// the launcher. Each by the pid file the launcher wrote, only if that pid is still the same
+    /// program (`powershell.exe`, `conductor-daemon.exe`: pids are reused). Ungraceful, as `/End`
+    /// itself (U-108, TD-190). Failures are ignored.
     fn stop_leftover(&mut self) {
+        let launcher_pid = Path::new(&self.root).join("logs").join("launcher.pid");
+        if let Some(pid) = std::fs::read_to_string(&launcher_pid)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+        {
+            let pid = pid.to_string();
+            let filter = format!("PID eq {pid}");
+            let r = self.run("tasklist", &["/FI", &filter, "/FO", "CSV", "/NH"]);
+            if r.status == Some(0) && tasklist_has(&r.stdout, "powershell.exe") {
+                self.run("taskkill", &["/PID", &pid, "/T", "/F"]);
+            }
+        }
+        let _ = std::fs::remove_file(&launcher_pid);
         let pid_file = Path::new(&self.root).join("logs").join("daemon.pid");
         let Some(pid) = std::fs::read_to_string(&pid_file)
             .ok()

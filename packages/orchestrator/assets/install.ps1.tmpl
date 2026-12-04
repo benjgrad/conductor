@@ -261,6 +261,10 @@
     if (-not $enrolled) { Write-Host 'Once it is enrolled:' }
     Write-Host 'Start the daemon, and keep this window open (stop it with Ctrl-C):'
     Write-Host '  conductor-daemon'
+    Write-Host 'Or start it at every logon, with no window to keep open or close by mistake:'
+    Write-Host '  conductor-daemon service install'
+    Write-Host '  (It runs under conhost.exe --headless: Windows Terminal, the default terminal on Windows 11,'
+    Write-Host '  ignores -WindowStyle Hidden and would show a window that stops the daemon when closed.)'
     Write-Host 'Then tell it where your repos are, for example:'
     Write-Host '  conductor-daemon config roots $HOME\code'
   } catch {

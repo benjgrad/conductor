@@ -122,3 +122,68 @@ async fn not_re_sent_when_unchanged_re_sent_on_sighup_after_a_change() {
     );
     c.done().await;
 }
+
+/// PC115: the link starts before the scan, and the inventory a previous run saved under
+/// `<root>/state` goes out right after `registered` while this start's (slow) scan runs; the
+/// fresh one follows when it differs. `<root>/state/phase.json` says scanning, then ready.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_saved_inventory_is_sent_on_connect_before_the_scan_finishes() {
+    use crate::inventory::cache::{CACHE_VERSION, PersistedInventory, save};
+    use crate::inventory::report::inventory_payload;
+    use crate::phase::{Phase, read_phase};
+    let c = Ctx::new().await;
+    let old = InventoryScan {
+        repos: vec![repo()],
+        capabilities: vec![gh()],
+        git_identity_missing: false,
+    };
+    let fresh = InventoryScan {
+        capabilities: vec![gh(), slack()],
+        ..old.clone()
+    };
+    // The root as the daemon makes it (owner-only), holding a previous run's inventory.
+    crate::platform::mkdir_private(&c.root()).unwrap();
+    save(
+        &c.root(),
+        &PersistedInventory {
+            version: CACHE_VERSION,
+            scanned_at_ms: 0,
+            payload: Some(inventory_payload(&old)),
+            scan: Default::default(),
+        },
+    )
+    .unwrap();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let scan: ScanFn = {
+        let (gate, fresh) = (gate.clone(), fresh.clone());
+        Arc::new(move || {
+            let (gate, fresh) = (gate.clone(), fresh.clone());
+            async move {
+                gate.notified().await;
+                Ok(fresh)
+            }
+            .boxed()
+        })
+    };
+    c.make(
+        Arc::new(FakeClaudeDriver::new(FakeClaudeScript::new(vec![]))),
+        Make {
+            max_sessions: Some("1"),
+            scan: Some(scan),
+            ..Make::default()
+        },
+    );
+    // Registered and asking for work while the scan is still blocked.
+    c.registered_and_asked().await;
+    let first = c.of_type("inventory");
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["payload"]["hash"], inventory_hash(&old));
+    assert_eq!(read_phase(&c.root()).unwrap().phase, Phase::Scanning);
+
+    gate.notify_one();
+    let second = c.until(|| c.of_type("inventory").get(1).cloned()).await;
+    assert_eq!(second["payload"]["hash"], inventory_hash(&fresh));
+    c.until_true(|| read_phase(&c.root()).is_some_and(|p| p.phase == Phase::Ready))
+        .await;
+    c.done().await;
+}

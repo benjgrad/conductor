@@ -445,6 +445,27 @@ fn icacls_fix_hint(path: &str, user_sid: &str) -> String {
     )
 }
 
+/// Whether an existing directory must be re-secured, from [`evaluate_win_acl`]'s verdict on it
+/// before any change (`pre`). Already owner-only → `Ok(false)`: never re-apply the DACL. Owned by
+/// Administrators (an elevated admin's new dirs) → `Ok(true)`. Anything else → the refusal.
+///
+/// Why "never re-apply": `SetSecurityInfo` with an inheritable (OI)(CI) DACL re-propagates
+/// inheritance to **every descendant**. On the daemon root that is the whole `<root>\wt` (one full
+/// checkout per session, node_modules included): minutes of CPU on every start, before the daemon
+/// logs anything or connects (PC115, 2026-12).
+pub fn restrict_needed(pre: Option<AclError>) -> Result<bool, AclError> {
+    match pre {
+        None => Ok(false),
+        Some(p)
+            if p.reason == AclRefusal::ForeignOwner
+                && p.owner.as_deref() == Some(SID_ADMINISTRATORS) =>
+        {
+            Ok(true)
+        }
+        Some(p) => Err(p),
+    }
+}
+
 /// Decide whether a Windows ACL is owner-only for `user_sid`. The refusal, or None if it passes.
 /// Deny ACEs never widen access, so only allow-ACEs are checked. Any ACE that is not a plain
 /// allow/deny (conditional XA/XD, callback, object OA/OD, ZA, ...) is refused, as is a NULL DACL,
@@ -701,8 +722,8 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use super::{
-        AclError, AclKind, AclRefusal, AssertOwnerOnlyOptions, PrivateError, SID_ADMINISTRATORS,
-        WinAcl, WinRule, assert_type, evaluate_win_acl, owner_only_aces,
+        AclError, AclKind, AclRefusal, AssertOwnerOnlyOptions, PrivateError, WinAcl, WinRule,
+        assert_type, evaluate_win_acl, owner_only_aces, restrict_needed,
     };
     use std::ffi::OsStr;
     use std::fs::File;
@@ -1202,14 +1223,14 @@ mod imp {
                 &user,
                 false,
             );
-            if let Some(pre) = pre {
-                let admin_owner = pre.reason == AclRefusal::ForeignOwner
-                    && pre.owner.as_deref() == Some(SID_ADMINISTRATORS);
-                if !admin_owner {
-                    return Err(pre.into());
-                }
+            // Already private: leave it alone. Re-applying the DACL propagates through the whole
+            // tree under it (see `restrict_needed`).
+            if !restrict_needed(pre)? {
+                return assert_win32(dir, dir_opts());
             }
         }
+        // A dir created here already carries the owner-only descriptor from CreateDirectoryW;
+        // `restrict` still makes the user (not Administrators) its owner. It has no children yet.
         restrict(dir, AclKind::Dir)?;
         assert_win32(dir, dir_opts())
     }
@@ -1605,6 +1626,20 @@ mod tests {
 
     fn dir_opts() -> AssertOwnerOnlyOptions {
         AssertOwnerOnlyOptions::new(AclKind::Dir)
+    }
+
+    #[test]
+    fn restrict_is_needed_only_for_an_administrators_owner() {
+        // Already private: never re-secured (SetSecurityInfo would propagate through the tree).
+        assert_eq!(restrict_needed(None), Ok(false));
+        let mut admin = AclError::new(AclRefusal::ForeignOwner, "owned by Administrators");
+        admin.owner = Some(SID_ADMINISTRATORS.to_string());
+        assert_eq!(restrict_needed(Some(admin)), Ok(true));
+        let mut other = AclError::new(AclRefusal::ForeignOwner, "owned by someone else");
+        other.owner = Some(EVERYONE.to_string());
+        assert_eq!(restrict_needed(Some(other.clone())), Err(other));
+        let open = AclError::new(AclRefusal::TooOpen, "too open");
+        assert_eq!(restrict_needed(Some(open.clone())), Err(open));
     }
 
     fn names(dir: &Path) -> Vec<String> {
@@ -2028,6 +2063,21 @@ mod tests {
             if let Err(e) = r {
                 std::panic::resume_unwind(e);
             }
+        }
+
+        #[test]
+        fn mkdir_private_on_an_already_private_dir_is_a_cheap_no_op() {
+            // The daemon root on every start: it is already private and holds every session's
+            // worktree. It must pass without being re-secured (restrict_needed(None) == false),
+            // so nothing propagates through what is under it.
+            let tmp = private_tmp();
+            let child = tmp.path().join("wt").join("one");
+            std::fs::create_dir_all(&child).unwrap();
+            for _ in 0..3 {
+                mkdir_private(tmp.path()).unwrap();
+            }
+            assert_owner_only(tmp.path(), dir_opts()).unwrap();
+            assert!(child.is_dir());
         }
 
         #[test]

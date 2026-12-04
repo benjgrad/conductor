@@ -250,6 +250,46 @@ pub struct DaemonFileConfig {
     /// defaults, so a file without it stays unchanged.
     #[serde(default, skip_serializing_if = "CleanupConfig::is_default")]
     pub cleanup: CleanupConfig,
+    /// ADR-0013 amendment 2026-12-04: how deep the repo walk goes and what it skips. Written only
+    /// when changed from the defaults.
+    #[serde(default, skip_serializing_if = "InventoryConfig::is_default")]
+    pub inventory: InventoryConfig,
+}
+
+/// `config.json` `inventory`: the repo walk's settings. Every field is optional in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InventoryConfig {
+    /// The deepest folder level below a root where a repo is found (1–10; default 6).
+    pub max_depth: usize,
+    /// Folders the walk never enters: a name (matched at any level, case-insensitively) or an
+    /// absolute path.
+    pub exclude: Vec<String>,
+}
+
+impl Default for InventoryConfig {
+    fn default() -> Self {
+        InventoryConfig {
+            max_depth: crate::inventory::repos::MAX_DEPTH,
+            exclude: Vec::new(),
+        }
+    }
+}
+
+impl InventoryConfig {
+    pub fn is_default(&self) -> bool {
+        *self == InventoryConfig::default()
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if !(1..=10).contains(&self.max_depth) {
+            return Err("inventory.max_depth: must be between 1 and 10".into());
+        }
+        if self.exclude.iter().any(|e| e.trim().is_empty()) {
+            return Err("inventory.exclude: an entry is empty".into());
+        }
+        Ok(())
+    }
 }
 
 /// `config.json` `cleanup` (07 §Worktree cleanup): when and how the daemon removes old session
@@ -319,6 +359,7 @@ impl Default for DaemonFileConfig {
             repos: BTreeMap::new(),
             auto_update: true,
             cleanup: CleanupConfig::default(),
+            inventory: InventoryConfig::default(),
         }
     }
 }
@@ -328,7 +369,8 @@ impl DaemonFileConfig {
         if self.roots.iter().any(String::is_empty) {
             return Err("roots: a root is an empty string".into());
         }
-        self.cleanup.check()
+        self.cleanup.check()?;
+        self.inventory.check()
     }
 }
 
@@ -1156,6 +1198,19 @@ mod tests {
         let d = read_file_config(&root).unwrap().cleanup;
         assert_eq!(d, CleanupConfig::default());
         assert_eq!(
+            read_file_config(&root).unwrap().inventory,
+            InventoryConfig::default()
+        );
+        // An inventory override round-trips; the rest keeps its defaults.
+        std::fs::write(
+            &path,
+            r#"{"inventory":{"max_depth":3,"exclude":["Archive","/big/tree"]}}"#,
+        )
+        .unwrap();
+        let inv = read_file_config(&root).unwrap().inventory;
+        assert_eq!(inv.max_depth, 3);
+        assert_eq!(inv.exclude, vec!["Archive".to_string(), "/big/tree".into()]);
+        assert_eq!(
             (
                 d.enabled,
                 d.worktree_retention_days,
@@ -1188,6 +1243,10 @@ mod tests {
             ),
             (r#"{"cleanup":{"log_max_mb":0}}"#, "cleanup.log_max_mb"),
             (r#"{"cleanup":{"retention":3}}"#, "retention"),
+            (r#"{"inventory":{"max_depth":0}}"#, "inventory.max_depth"),
+            (r#"{"inventory":{"max_depth":11}}"#, "inventory.max_depth"),
+            (r#"{"inventory":{"exclude":[" "]}}"#, "inventory.exclude"),
+            (r#"{"inventory":{"depth":3}}"#, "depth"),
         ] {
             std::fs::write(&path, bad).unwrap();
             let msg = read_file_config(&root).unwrap_err().to_string();

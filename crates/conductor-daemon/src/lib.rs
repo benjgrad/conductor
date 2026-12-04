@@ -15,6 +15,7 @@ pub mod daemon;
 pub mod exec;
 pub mod inventory;
 pub mod orphan;
+pub mod phase;
 pub mod platform;
 pub mod ports;
 pub mod store;

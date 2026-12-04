@@ -57,10 +57,15 @@ async fn a_pass_asks_the_server_and_its_result_goes_into_the_heartbeat() {
     })
     .await;
     let lines = logs.lines();
+    // One summary line with the reasons counted; the per-worktree line is debug only.
     assert!(
         lines
             .iter()
-            .any(|l| l.contains(&format!("kept wt/{sid}: idle 0 days"))),
+            .any(|l| l.starts_with("cleanup: removed 0 worktrees and 0 artifact dirs, kept 1 (1 ")),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains(&format!("kept wt/{sid}"))),
         "{lines:?}"
     );
     assert!(c.root().join("wt").join(sid.to_string()).exists());

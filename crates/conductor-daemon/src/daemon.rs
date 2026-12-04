@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -88,11 +89,13 @@ use crate::commands::runner::{
     CancelToken, CommandOutputChunk, CommandResult, CommandRunner, RunCommandOptions, RunError,
 };
 use crate::config::{DaemonConfig, machine_facts};
+use crate::inventory::cache::{self as inventory_cache, PersistedInventory, ScanCache};
 use crate::inventory::report::{
-    InventoryReporter, InventoryScan, ONCE_LOG_CAP, RESCAN_POLL, ScanFn, once_log, scan_inventory,
-    watch_rescan_trigger,
+    InventoryReporter, InventoryScan, ONCE_LOG_CAP, RESCAN_POLL, ScanExtras, ScanFn,
+    inventory_payload, once_log, scan_inventory_with, watch_rescan_trigger,
 };
 use crate::orphan::{ProcFacts, ProcInfo, StoredAgent, check_ours, read_proc_info};
+use crate::phase::Phase;
 use crate::platform::{self, Liveness, Platform, Signal, machine, mkdir_private, pid_liveness};
 use crate::ports::{PortPool, port_env};
 use crate::store::{
@@ -828,6 +831,9 @@ impl Core {
     }
 
     fn on_close(&self, st: &mut State) {
+        if st.registered && !st.stopped {
+            crate::phase::write_phase(&self.config.root_dir, Phase::Connecting);
+        }
         st.registered = false;
         // Pending worktree_status replies won't come: their passes keep everything.
         st.cleanup.waiters.clear();
@@ -1102,6 +1108,12 @@ impl Core {
                 self.schedule_cleanup(&mut st, ms);
             }
         }
+        let phase = if self.inventory.has_scanned() {
+            Phase::Ready
+        } else {
+            Phase::Scanning
+        };
+        crate::phase::write_phase(&self.config.root_dir, phase);
         self.inventory.on_registered().await;
         self.send_repo_inventory(true).await;
         let mut st = self.lock();
@@ -3560,6 +3572,7 @@ impl Core {
                         .is_some_and(|c| Core::sessions_busy(&c.lock(), owners))
                 }),
                 log: core.log.clone(),
+                debug: crate::cleanup::debug_log(core.log.clone(), crate::cleanup::debug_enabled()),
             };
             let report = run_pass(&ctx, &DaemonStatus(core.me.clone())).await;
             let mut st = core.lock();
@@ -3646,6 +3659,21 @@ impl Daemon {
             .unwrap_or_else(|| Arc::new(|m: &str| eprintln!("[conductor-daemon] {m}")));
         // Private (0700 / owner-only DACL): <root>/private and machine.json live under it.
         mkdir_private(&config.root_dir).map_err(|e| DaemonError::Root(e.to_string()))?;
+        crate::phase::write_phase(&config.root_dir, Phase::Starting);
+        // The inventory a previous run scanned: sent right after `registered`, before this
+        // start's scan finishes; its `scan` part makes that scan incremental.
+        let persisted = match inventory_cache::load(&config.root_dir) {
+            Ok(p) => p,
+            Err(e) => {
+                log(&format!("inventory cache: {e}"));
+                None
+            }
+        };
+        let (cached_payload, cached_at, scan_cache) = match persisted {
+            Some(p) => (p.payload, p.scanned_at_ms, p.scan),
+            None => (None, 0, ScanCache::default()),
+        };
+        let scan_cache = Arc::new(Mutex::new(scan_cache));
         let store = Arc::new(Mutex::new(DaemonStore::for_root(&config.root_dir)?));
         // Fresh checkouts / push repos a previous daemon left behind (ADR-0010).
         sweep_private(&config.root_dir);
@@ -3700,11 +3728,38 @@ impl Daemon {
                 let config = config.clone();
                 let env = env.clone();
                 // Scan warnings repeat on every rescan: print each one once per process.
+                let progress = log.clone();
                 let log = once_log(log.clone(), ONCE_LOG_CAP);
+                // The start and end lines for the first scan of this process (later ones only
+                // when slow).
+                let first = Arc::new(AtomicBool::new(true));
+                let cache = scan_cache.clone();
                 Arc::new(move || {
                     let (config, env, log) = (config.clone(), env.clone(), log.clone());
-                    async move { Ok::<InventoryScan, String>(scan_inventory(&config, &env, log).await) }
-                        .boxed()
+                    let extras = ScanExtras {
+                        progress: progress.clone(),
+                        verbose: first.swap(false, Ordering::SeqCst),
+                        cache: Some(cache.clone()),
+                    };
+                    let cache = cache.clone();
+                    async move {
+                        let scan = scan_inventory_with(&config, &env, log.clone(), extras).await;
+                        let p = PersistedInventory {
+                            version: inventory_cache::CACHE_VERSION,
+                            scanned_at_ms: inventory_cache::now_ms(),
+                            payload: Some(inventory_payload(&scan)),
+                            scan: cache.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                        };
+                        let root = config.root_dir.clone();
+                        let saved =
+                            tokio::task::spawn_blocking(move || inventory_cache::save(&root, &p))
+                                .await;
+                        if let Ok(Err(e)) = saved {
+                            log(&format!("inventory cache: not saved: {e}"));
+                        }
+                        Ok::<InventoryScan, String>(scan)
+                    }
+                    .boxed()
                 })
             }
         };
@@ -3753,6 +3808,7 @@ impl Daemon {
                     Duration::from_millis(config.inventory_interval_ms),
                     log.clone(),
                 )
+                .with_cached(cached_payload, cached_at)
             };
             Core {
                 me: me.clone(),
@@ -3862,6 +3918,19 @@ impl Daemon {
     /// Start the inventory reporter, the rescan trigger watcher and the link.
     pub fn start(&self) {
         let c = &self.core;
+        // The link first: the scan never keeps the machine offline.
+        c.ws.start();
+        crate::phase::write_phase(&c.config.root_dir, Phase::Connecting);
+        {
+            let me = Arc::downgrade(c);
+            c.inventory.on_scanned(Arc::new(move || {
+                if let Some(c) = me.upgrade()
+                    && c.lock().registered
+                {
+                    crate::phase::write_phase(&c.config.root_dir, Phase::Ready);
+                }
+            }));
+        }
         c.inventory.start();
         {
             let mut st = c.lock();
@@ -3873,7 +3942,6 @@ impl Daemon {
                 ));
             }
         }
-        c.ws.start();
     }
 
     /// SIGHUP / the rescan trigger: rescan the inventory and send it if it changed.

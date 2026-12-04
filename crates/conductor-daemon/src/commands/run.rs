@@ -177,6 +177,12 @@ pub async fn run_daemon(env: &Env, mut deps: RunDeps) -> i32 {
             return 1;
         }
     };
+    // The first line, before anything that can take a while (opening the root, the probes).
+    log(&format!(
+        "starting (pid {}, root {})",
+        std::process::id(),
+        config.root_dir.display()
+    ));
     if let Some(w) = crate::config::git_identity_warning(&config) {
         log(&w);
     }
@@ -192,7 +198,11 @@ pub async fn run_daemon(env: &Env, mut deps: RunDeps) -> i32 {
         }
     };
     // ADR-0023: auto mode + prompts to the board need a CLI that has them; probed once per start.
-    let prompts = probe_permission_prompts(&claude_bin, &[]).await;
+    // Both run `claude`: at the same time, not one after the other.
+    let (prompts, version) = tokio::join!(
+        probe_permission_prompts(&claude_bin, &[]),
+        claude_code_version(&claude_bin, &*log)
+    );
     if !prompts.supported {
         // TD-187: ADR-0023 asks for a machine alert; the alert frame has no kind for this yet.
         log(&format!(
@@ -212,7 +222,6 @@ pub async fn run_daemon(env: &Env, mut deps: RunDeps) -> i32 {
     // The link can fail before the loop below runs: the channel keeps the code until then.
     let (fatal_tx, mut fatal_rx) = mpsc::unbounded_channel::<u16>();
     let (restart_tx, mut restart_rx) = mpsc::unbounded_channel::<()>();
-    let version = claude_code_version(&claude_bin, &*log).await;
     let daemon = match Daemon::new(DaemonOptions {
         claude_code_version: version,
         claude_bin: Some(claude_bin),

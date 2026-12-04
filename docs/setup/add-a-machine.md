@@ -118,7 +118,7 @@ Other commands: `service status` (is it running, and where is the log), `service
 
 ## 4. Tell it where your repos are
 
-The daemon looks for git repos under its repo roots, up to 6 folders deep. It skips hidden folders (names starting with `.`) and `node_modules`. Until you set a root, no tickets reach the machine. Set yours (one or more folders):
+The daemon looks for git repos under its repo roots, up to 6 folders deep. It doesn't look inside a repo, and it skips hidden folders (names starting with `.`) and `node_modules`, `bin`, `obj`, `packages`, `target` and `dist`. A git worktree (a folder whose `.git` is a file) counts as its main repo and isn't opened. Until you set a root, no tickets reach the machine. Set yours (one or more folders):
 
 ```
 ~/.conductor/bin/conductor-daemon config roots ~/code
@@ -135,6 +135,14 @@ pkill -HUP -f "$HOME/.conductor/daemon/current/dist/main.js"
 If the daemon runs as a service, restart it with `~/.conductor/bin/conductor-daemon service restart`.
 
 To see the current settings, run `~/.conductor/bin/conductor-daemon config show`.
+
+The daemon connects first and scans after, so a restart takes the machine offline only briefly. Until the first scan of a start finishes, it reports the repos its last scan found. `service status` shows what it is doing (`phase: connecting`, `scanning` or `ready`), and the log shows a line every 10 seconds while a scan runs. If a root holds many folders that aren't repos, you can make the scan cheaper in `~/.conductor/config.json`:
+
+```
+"inventory": { "max_depth": 3, "exclude": ["archive", "C:\\big\\data"] }
+```
+
+`max_depth` is how many folders deep to look (1–10, default 6). `exclude` takes folder names (skipped at any level) and full paths.
 
 ### Per-repo mode
 

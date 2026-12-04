@@ -733,6 +733,9 @@ impl Ctx<'_, '_> {
                     (None, false) => "not loaded".to_string(),
                 };
                 self.out(&format!("state: {state}"));
+                if let Some(p) = &pid {
+                    self.phase(root, p.parse().ok());
+                }
                 self.out(&format!("logs: {}", log_path(root)));
                 if pid.is_some() { 0 } else { 3 }
             }
@@ -744,6 +747,9 @@ impl Ctx<'_, '_> {
                 };
                 self.out(&format!("unit: {unit} ({installed})"));
                 self.out(&format!("state: {state}"));
+                if state == "active" {
+                    self.phase(root, None);
+                }
                 let logs = self.logs(root);
                 self.out(&format!("logs: {logs}"));
                 if state == "active" { 0 } else { 3 }
@@ -771,7 +777,10 @@ impl Ctx<'_, '_> {
                 let pid = self.daemon_pid_running();
                 let launcher_log = Path::new(root).join("logs").join("launcher.log");
                 match pid {
-                    Some(p) => self.out(&format!("daemon: running (pid {p})")),
+                    Some(p) => {
+                        self.out(&format!("daemon: running (pid {p})"));
+                        self.phase(root, Some(p));
+                    }
                     None => {
                         self.out("daemon: not running");
                         if registered {
@@ -872,6 +881,17 @@ impl Ctx<'_, '_> {
     }
 
     /// The pid in `logs\daemon.pid`, if it is still a running `conductor-daemon.exe`.
+    /// `phase: scanning (for 40 s)`: what the running daemon is doing (`<root>/state/phase.json`),
+    /// when that file is the running daemon's (`pid`; None when the manager doesn't say).
+    fn phase(&mut self, root: &str, pid: Option<u32>) {
+        let f = crate::phase::read_phase(Path::new(root));
+        if let Some(line) =
+            crate::phase::status_line(f.as_ref(), pid, crate::inventory::cache::now_ms())
+        {
+            self.out(&line);
+        }
+    }
+
     fn daemon_pid_running(&mut self) -> Option<u32> {
         let pid_file = Path::new(&self.root).join("logs").join("daemon.pid");
         let pid = std::fs::read_to_string(&pid_file)

@@ -168,7 +168,8 @@ async fn a_remote_that_is_not_canonical_is_null_for_that_repo_only() {
     let t = tree();
     let r = &t.root;
     let file = repo(&r.join("file"), Some("file:///srv/git/app.git"), "main");
-    let http = repo(&r.join("http"), Some("http://github.com/org/app"), "main");
+    // `git://` (http:// names a remote since the reso fix: an_http_origin_names_the_same_repo_as_https).
+    let http = repo(&r.join("http"), Some("git://github.com/org/app"), "main");
     let port = repo(
         &r.join("port"),
         Some("ssh://git@github.com:22/org/app.git"),
@@ -209,6 +210,90 @@ async fn allowed_repo_hosts_another_host_is_reported_with_remote_null() {
         canonical_remote("git@github.com:org/app.git", &["GitHub.com".into()]).as_deref(),
         Some("github.com/org/app")
     );
+}
+
+#[test]
+fn an_http_origin_names_the_same_repo_as_https() {
+    // The reso bug: an `http://` origin was refused, so the repo had no remote and was never
+    // routed to.
+    assert_eq!(
+        canonical_remote("http://github.com/benjgrad/reso", &[]).as_deref(),
+        Some("github.com/benjgrad/reso")
+    );
+    assert_eq!(
+        canonical_remote(" HTTP://GitHub.com/Org/App.git/\n", &[]).as_deref(),
+        Some("github.com/Org/App")
+    );
+    // Every https rule still applies.
+    for refused in [
+        "http://tok@github.com/org/app",
+        "http://github.com:80/org/app",
+        "http://github.com/app",
+        "git://github.com/org/app",
+        "http:/github.com/org/app",
+    ] {
+        assert_eq!(canonical_remote(refused, &[]), None, "{refused}");
+    }
+    assert_eq!(
+        canonical_remote("http://gitlab.com/org/app", &["github.com".into()]),
+        None
+    );
+}
+
+#[test]
+fn redact_url_hides_userinfo() {
+    assert_eq!(
+        redact_url("https://x-access-token:s3cret@github.com/org/app"),
+        "https://***@github.com/org/app"
+    );
+    assert_eq!(
+        redact_url("git://github.com/org/app@x"),
+        "git://github.com/org/app@x"
+    );
+    assert_eq!(
+        redact_url("git@github.com:org/app"),
+        "git@github.com:org/app"
+    );
+}
+
+#[tokio::test]
+async fn an_origin_that_names_no_remote_is_logged_redacted() {
+    let t = tree();
+    let r = &t.root;
+    let http = repo(&r.join("http"), Some("http://github.com/org/app"), "main");
+    let git_scheme = repo(&r.join("gitp"), Some("git://github.com/org/b"), "main");
+    let tok = repo(
+        &r.join("tok"),
+        Some("https://tok:s3cret@github.com/org/c"),
+        "main",
+    );
+    let none = repo(&r.join("none"), None, "main");
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&[r]);
+    let sink = logs.clone();
+    o.log = Arc::new(move |m| sink.lock().unwrap().push(m.to_string()));
+    let repos = scan_repos(&o).await;
+    assert_eq!(
+        remote_of(&repos, &http),
+        Some(Some("github.com/org/app".into()))
+    );
+    assert_eq!(remote_of(&repos, &git_scheme), Some(None));
+    assert_eq!(remote_of(&repos, &tok), Some(None));
+    assert_eq!(remote_of(&repos, &none), Some(None));
+    let log = logs.lock().unwrap().join("\n");
+    assert!(
+        log.contains(&format!(
+            "inventory: {} has origin git://github.com/org/b",
+            ps(&git_scheme)
+        )),
+        "{log}"
+    );
+    assert!(log.contains("isn't a routable remote"), "{log}");
+    assert!(log.contains("https://***@github.com/org/c"), "{log}");
+    assert!(!log.contains("s3cret") && !log.contains("tok:"), "{log}");
+    // No origin, and a routable one: nothing to say.
+    assert!(!log.contains(&ps(&none)), "{log}");
+    assert!(!log.contains(&ps(&http)), "{log}");
 }
 
 #[tokio::test]

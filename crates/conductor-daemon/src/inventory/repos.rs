@@ -365,8 +365,20 @@ pub fn find_work_trees(roots: &[PathBuf], log: &Log) -> Vec<PathBuf> {
 }
 
 /// `origin`'s URL as a canonical remote, or None (unparsable, refused or a disallowed host).
+/// An `http://` origin is read as `https://`: the remote only names the repo (git still fetches
+/// through the clone's own URL), and every https rule (no userinfo, no port) applies to it. The
+/// shared `canonical_repo` grammar, which also checks ticket input, stays https/ssh only.
 pub fn canonical_remote(url: &str, allowed_repo_hosts: &[String]) -> Option<String> {
-    let c = canonical_repo(js_trim(url))?;
+    let url = js_trim(url);
+    let upgraded;
+    let url = match url.get(..7) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("http://") => {
+            upgraded = format!("https://{}", &url[7..]);
+            upgraded.as_str()
+        }
+        _ => url,
+    };
+    let c = canonical_repo(url)?;
     if !is_canonical_remote(&c) {
         return None;
     }
@@ -380,6 +392,19 @@ pub fn canonical_remote(url: &str, allowed_repo_hosts: &[String]) -> Option<Stri
 }
 
 /// ECMAScript white space and line terminators (`String.prototype.trim`, the regex `\s`).
+/// A URL for a log line: the userinfo of `scheme://user[:pw]@host…` (a token, often) as `***`.
+pub fn redact_url(url: &str) -> String {
+    let url = js_trim(url);
+    if let Some(i) = url.find("://") {
+        let rest = &url[i + 3..];
+        let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some(at) = rest[..auth_end].rfind('@') {
+            return format!("{}***{}", &url[..i + 3], &rest[at..]);
+        }
+    }
+    url.to_string()
+}
+
 pub(crate) fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -549,6 +574,17 @@ pub fn repo_entry(
             .and_then(|u| canonical_remote(u, &opts.allowed_repo_hosts)),
     };
     let path = path_string(dir);
+    if remote.is_none()
+        && let Some(url) = facts.origin_url.as_deref()
+        && !js_trim(url).is_empty()
+    {
+        (opts.log)(&format!(
+            "inventory: {path} has origin {} that isn't a routable remote (host/org/repo over \
+             https, http, ssh or scp, on an allowed host); no ticket can be routed to it. Set an \
+             https or ssh origin, or a remote alias",
+            redact_url(url)
+        ));
+    }
     let branch = facts.default_branch.clone();
     let mode = opts
         .modes

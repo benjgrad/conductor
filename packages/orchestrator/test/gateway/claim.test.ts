@@ -128,6 +128,19 @@ describe('claimWork routing (M2-T16a)', () => {
     expect(await claimed(m)).toBeNull();
   });
 
+  it('a ticket queued before the machine has the repo is claimed once an inventory reports it', async () => {
+    // The reso bug: the clone showed up with no remote (an `http://` origin), so nothing routed.
+    const scope = await newAccount(db.pool);
+    const a = repo('/src/a', 'github.com/org/a');
+    const m = await machine(scope, [a]);
+    const t = await ticket(scope, 'github.com/org/b');
+    expect(await claimed(m)).toBeNull();
+    await inventory(scope, m, [a, repo('/src/b', null)], [CLAUDE]);
+    expect(await claimed(m)).toBeNull();
+    await inventory(scope, m, [a, repo('/src/b', 'github.com/org/b')], [CLAUDE]);
+    expect(await claimed(m)).toBe(t);
+  });
+
   it('cli:az:authed: not with az unauthed; claimed once an inventory says authed', async () => {
     const scope = await newAccount(db.pool);
     const repos = [repo('/src/b', 'github.com/org/b')];

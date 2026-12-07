@@ -74,7 +74,7 @@ The exact DDL is `packages/orchestrator/migrations/1761100000000_initial-schema.
 | account_id | uuid fk account | M2-T03 (see Tenancy above) |
 | default_branch | text null | M2-T09; from `inventory` (M2-T16) |
 | mode | text | `CHECK (mode IN ('reference','checkout'))`, default `reference` (U-060); existing rows become `reference` |
-| remote | text null | canonical remote (`CANONICAL_REMOTE_RE`); null = no allowed remote, listed but never routed to. With `inventory` (M2-T16), `path` is the user's checkout |
+| remote | text null | canonical remote (`CANONICAL_REMOTE_RE`), from the checkout's `origin` (an `http://` origin counts as https; [10-contracts §Machines protocol v2](10-contracts.md)); null = no allowed remote, listed but never routed to (the daemon logs why). With `inventory` (M2-T16), `path` is the user's checkout |
 | pk | (machine_id, repo) | |
 
 ### enrollment_token

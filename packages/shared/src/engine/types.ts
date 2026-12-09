@@ -694,6 +694,11 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
     text: z.string().min(1),
     /** 06 §Attachments (chat): as `input.provided`'s; the wrapper puts them on `send_message`. */
     attachment_ids: z.array(UuidSchema).optional(),
+    /**
+     * ADR-0049: stop the tool the agent is running now and deliver the message right after
+     * ("Interrupt & send"). Absent or false: folded in between tool calls, as ADR-0007.
+     */
+    interrupt: z.boolean().optional(),
   }),
   /**
    * O (ADR-0041): the default-answer sweep. The open request's `default_at` passed with no human
@@ -919,8 +924,13 @@ export const EffectSchema = z.discriminatedUnion('type', [
   /**
    * outbox `send_message` → WS send_message (ADR-0007): a human's message written to the live
    * process's stdin, folded into its current turn. Best effort: a refusal changes nothing.
+   * ADR-0049: `interrupt` stops the agent's running tool first (only a human's message sets it).
    */
-  z.object({ type: z.literal('send_message'), text: z.string() }),
+  z.object({
+    type: z.literal('send_message'),
+    text: z.string(),
+    interrupt: z.literal(true).optional(),
+  }),
   /** outbox `run_cmd` → WS run_cmd. */
   z.object({
     type: z.literal('run_cmd'),

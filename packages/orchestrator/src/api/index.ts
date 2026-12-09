@@ -500,6 +500,7 @@ export const createApi = (({
         id,
         body.text,
         chatAttachments(req, body.attachment_ids),
+        { interrupt: body.interrupt === true },
       );
     } catch (err) {
       if (err instanceof AttachmentLinkError) {

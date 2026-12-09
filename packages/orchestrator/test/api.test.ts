@@ -6,6 +6,7 @@ import {
   BoardResponseSchema,
   BoardSseEventSchema,
   INPUT_REQUEST_TEXT_LIMIT,
+  INTERRUPT_ECHO_MARK,
   MachineDtoSchema,
   OutputChunkSchema,
   SNAPSHOT_FIXTURE,
@@ -952,6 +953,33 @@ describe('engine routes', () => {
     expect(outputBus.snapshot(sessionId).map((c) => c.stream)).toEqual(['user']);
     // From the board: no `via` (only MCP's message_agent marks its chunk).
     expect(outputBus.snapshot(sessionId)[0]?.via).toBeUndefined();
+  });
+
+  it('POST /messages {interrupt: true} → operator.message with interrupt, a marked chunk (ADR-0049)', async () => {
+    const { sessionId } = await seedSession('running');
+    const res = await post(`/api/sessions/${sessionId}/messages`, {
+      text: 'stop, wrong branch',
+      interrupt: true,
+    });
+    expect(res.status).toBe(202);
+    expect(engine.calls).toEqual([
+      {
+        sessionId,
+        event: { type: 'operator.message', text: 'stop, wrong branch', interrupt: true },
+        opts: {},
+      },
+    ]);
+    expect(outputBus.snapshot(sessionId).map((c) => c.text)).toEqual([
+      `${INTERRUPT_ECHO_MARK} stop, wrong branch`,
+    ]);
+    // interrupt: false is a plain message: no key on the event, no mark.
+    engine.calls.length = 0;
+    await post(`/api/sessions/${sessionId}/messages`, { text: 'plain', interrupt: false });
+    expect(engine.calls[0]?.event).toEqual({ type: 'operator.message', text: 'plain' });
+    expect(outputBus.snapshot(sessionId).at(-1)?.text).toBe('plain');
+    expect(
+      (await post(`/api/sessions/${sessionId}/messages`, { text: 'x', interrupt: 1 })).status,
+    ).toBe(400);
   });
 
   it('POST /messages: 409 conflict when ignored (not running / needs_input), no chunk', async () => {

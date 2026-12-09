@@ -113,7 +113,13 @@ export function commandPayloadForEffect(
       return {
         kind: 'send_message',
         target,
-        payload: { command_id, target_command_id: snapshot.agent_command_id, text: effect.text },
+        payload: {
+          command_id,
+          target_command_id: snapshot.agent_command_id,
+          text: effect.text,
+          // ADR-0049: only when set, so a plain message's payload is unchanged.
+          ...(effect.interrupt ? { interrupt: true } : {}),
+        },
       };
     }
     case 'run_cmd':

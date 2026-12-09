@@ -610,6 +610,17 @@ pub fn user_message_line(text: &str) -> String {
     )
 }
 
+/// ADR-0049: one stream-json control request line, e.g. `interrupt` (the subtype the Agent SDK
+/// sends to stop the running turn; the CLI answers with a `control_response`).
+pub fn control_request_line(subtype: &str, request_id: &str) -> String {
+    let subtype = serde_json::to_string(subtype).unwrap_or_else(|_| "\"\"".into());
+    let request_id = serde_json::to_string(request_id).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        "{{\"type\":\"control_request\",\"request_id\":{request_id},\
+         \"request\":{{\"subtype\":{subtype}}}}}\n"
+    )
+}
+
 /// ADR-0039: the mode note of a working agent with skip permissions on.
 pub const SKIP_PERMISSIONS_NOTE: &str = "running in bypassPermissions mode (skip permissions); deny \
      rules and the edit guard still apply";
@@ -956,18 +967,20 @@ impl CliDriverSession {
     }
 
     fn write(&self, text: &str, answer: bool) -> Result<(), DriverError> {
-        let tx = {
-            let st = self.inner.shared.lock();
-            if st.child_gone {
-                return Err(DriverError::Exited);
-            }
-            st.stdin.clone().ok_or(DriverError::Exited)?
-        };
+        let tx = self.stdin_tx()?;
         if answer {
             self.inner.reg.answered();
         }
         tx.send(user_message_line(text))
             .map_err(|_| DriverError::Exited)
+    }
+
+    fn stdin_tx(&self) -> Result<mpsc::UnboundedSender<String>, DriverError> {
+        let st = self.inner.shared.lock();
+        if st.child_gone {
+            return Err(DriverError::Exited);
+        }
+        st.stdin.clone().ok_or(DriverError::Exited)
     }
 }
 
@@ -995,6 +1008,14 @@ impl DriverSession for CliDriverSession {
     /// Not an answer (ADR-0007): the outcome server's pending question is left as it is.
     fn send_message(&self, text: &str) -> Result<(), DriverError> {
         self.write(text, false)
+    }
+
+    /// ADR-0049: a stream-json `interrupt` control request.
+    fn interrupt(&self) -> Result<(), DriverError> {
+        let id = format!("conductor-interrupt-{}", uuid::Uuid::new_v4());
+        self.stdin_tx()?
+            .send(control_request_line("interrupt", &id))
+            .map_err(|_| DriverError::Exited)
     }
 
     fn resolve_permission(

@@ -298,6 +298,11 @@ describe('chat attachments on a message, an answer or a reopen', () => {
     );
     expect(SendMessageRequestSchema.safeParse({ text: '  ' }).success).toBe(false);
     expect(SendMessageRequestSchema.safeParse({ text: 'hi' }).success).toBe(true);
+    // ADR-0049: interrupt is an optional boolean.
+    expect(SendMessageRequestSchema.safeParse({ text: 'hi', interrupt: true }).success).toBe(true);
+    expect(SendMessageRequestSchema.safeParse({ text: 'hi', interrupt: 'yes' }).success).toBe(
+      false,
+    );
     expect(ReopenSessionRequestSchema.safeParse({ text: '', attachment_ids: [id] }).success).toBe(
       true,
     );

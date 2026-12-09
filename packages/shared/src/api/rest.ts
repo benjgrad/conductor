@@ -1121,6 +1121,12 @@ const hasTextOrFiles = (r: { text: string; attachment_ids?: string[] | undefined
 /** What the agent gets as the text of a message (or answer) that is only attachments. */
 export const ATTACHMENTS_ONLY_TEXT = 'The human attached files to this message.';
 
+/**
+ * ADR-0049: an "Interrupt & send" message's `user` chat chunk starts with this mark, so the thread
+ * shows the agent's running step was stopped for it. Only the echo carries it, not the agent's copy.
+ */
+export const INTERRUPT_ECHO_MARK = '\u23F9 Interrupted:';
+
 export const AnswerInputRequestSchema = z
   .object({
     input_request_id: UuidSchema,
@@ -1226,6 +1232,11 @@ export const SendMessageRequestSchema = z
     text: z.string().trim().max(20_000),
     /** 06 §Attachments (chat): uploads sent with the message, as AnswerInputRequest's. */
     attachment_ids: ChatAttachmentIdsSchema.optional(),
+    /**
+     * ADR-0049 ("Interrupt & send"): stop the tool the agent is running now and deliver the
+     * message right after, instead of waiting for the tool to return. Omitted: a plain message.
+     */
+    interrupt: z.boolean().optional(),
   })
   .refine(hasTextOrFiles, { message: 'text or attachment_ids is required', path: ['text'] });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;

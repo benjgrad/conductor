@@ -1166,6 +1166,9 @@
               "sha256"
             ]
           }
+        },
+        "interrupt": {
+          "type": "boolean"
         }
       },
       "required": [

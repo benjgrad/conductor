@@ -97,6 +97,27 @@ describe('commandPayloadForEffect (Effect → WS)', () => {
     ).toThrow(/without an agent process/);
   });
 
+  it('ADR-0049: an interrupt message carries interrupt: true; a plain one has no key', () => {
+    const agent = 'a9e17000-1111-4222-8333-444455556666';
+    const snapshot = { ...SNAPSHOT_FIXTURE, agent_command_id: agent, agent_process_live: true };
+    const c = commandPayloadForEffect(
+      { type: 'send_message', text: 'stop', interrupt: true },
+      { ...ctx, snapshot },
+    );
+    expect(c.payload).toEqual({
+      command_id,
+      target_command_id: agent,
+      text: 'stop',
+      interrupt: true,
+    });
+    expect(envelope(c.kind, c.payload).type).toBe('send_message');
+    const plain = commandPayloadForEffect(
+      { type: 'send_message', text: 'x' },
+      { ...ctx, snapshot },
+    );
+    expect(plain.payload).not.toHaveProperty('interrupt');
+  });
+
   it('ADR-0011: start_session carries the allowed transitions; none → field omitted', () => {
     const transitions = [
       { name: 'ready_for_testing', when: 'Done and tested.', question: false },

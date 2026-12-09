@@ -1137,6 +1137,12 @@ export const SendMessagePayloadSchema = z.object({
   text: z.string(),
   /** 06 §Attachments (chat): as `send_input.attachments`. */
   attachments: z.array(AttachmentRefSchema).max(START_SESSION_ATTACHMENTS_MAX).optional(),
+  /**
+   * ADR-0049 ("Interrupt & send"): stop the tool the agent is running first (a stream-json
+   * `interrupt` control request), then deliver the text as the next turn. An idle agent gets it as
+   * a plain message. A daemon that predates the field ignores it (a plain message).
+   */
+  interrupt: z.boolean().optional(),
 });
 export const SendMessageMessageSchema = msg(
   'send_message',

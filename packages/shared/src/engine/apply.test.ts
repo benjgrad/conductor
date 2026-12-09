@@ -846,6 +846,22 @@ describe('operator.message (ADR-0007)', () => {
     expect(r.effects).toEqual([{ type: 'send_message', text: '/context' }]);
   });
 
+  it('ADR-0049: interrupt rides on the effect; false or absent leaves no key', () => {
+    const r = runningImplement().run({ ...msg('stop, wrong branch'), interrupt: true });
+    expect(r.ignored).toBeNull();
+    expect(r.effects).toEqual([
+      { type: 'send_message', text: 'stop, wrong branch', interrupt: true },
+    ]);
+    const plain = runningImplement().run({ ...msg('x'), interrupt: false });
+    expect(plain.effects).toEqual([{ type: 'send_message', text: 'x' }]);
+  });
+
+  it('ADR-0049: an interrupt is refused where a plain message is (wrong_status)', () => {
+    const snap = { ...runningImplement().snap, agent_process_live: false };
+    const r = apply(m1, snap, { ...msg(), interrupt: true }, T0);
+    expect(r).toEqual({ snapshot: snap, effects: [], ignored: 'wrong_status' });
+  });
+
   it('is ignored (wrong_status) unless running an agent state with a live process', () => {
     const cases: [string, SessionSnapshot][] = [];
     cases.push(['queued', new Harness(m1).snap]);

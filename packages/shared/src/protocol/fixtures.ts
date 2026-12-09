@@ -766,6 +766,7 @@ export const M2_WS_FIXTURES: {
   alert_update_failed: Extract<DaemonToOrchestrator, { type: 'alert' }>;
   start_session_attachments: Extract<OrchestratorToDaemon, { type: 'start_session' }>;
   send_message_attachments: Extract<OrchestratorToDaemon, { type: 'send_message' }>;
+  send_message_interrupt: Extract<OrchestratorToDaemon, { type: 'send_message' }>;
 } = {
   register_v2: {
     ...DAEMON_FIXTURES.register,
@@ -887,6 +888,16 @@ export const M2_WS_FIXTURES: {
           sha256: 'b'.repeat(64),
         },
       ],
+    },
+  },
+  /** ADR-0049: "Interrupt & send": the daemon stops the agent's running tool first. */
+  send_message_interrupt: {
+    ...ORCHESTRATOR_FIXTURES.send_message,
+    msg_id: '00000000-0000-4000-8000-0000000a7006',
+    payload: {
+      ...ORCHESTRATOR_FIXTURES.send_message.payload,
+      text: 'Stop, the tests are on the wrong branch.',
+      interrupt: true,
     },
   },
 };

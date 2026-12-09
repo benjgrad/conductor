@@ -1250,6 +1250,30 @@ button.copy {
   color: var(--muted);
   opacity: 1;
 }
+/* ADR-0049: "Interrupt & send" sits left of the send arrow while an agent is working. */
+.composer-box:has(.interrupt) textarea {
+  padding-right: 80px;
+}
+.composer-box .interrupt {
+  position: absolute;
+  right: 40px;
+  bottom: 6px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.composer-box .interrupt:hover:not(:disabled) {
+  color: var(--danger);
+}
+.composer-box .interrupt:disabled {
+  opacity: 0.5;
+}
 /* 06 §Attachments (chat): the paperclip left of the text, the files to send above the box. */
 .composer-box:has(.composer-attach) textarea {
   padding-left: calc(var(--space-6) + var(--space-2));
@@ -1985,6 +2009,15 @@ button.link {
     height: var(--tap);
     right: var(--space-1);
     bottom: var(--space-1);
+  }
+  .composer-box .interrupt {
+    width: var(--tap);
+    height: var(--tap);
+    right: calc(var(--tap) + var(--space-1) * 2);
+    bottom: var(--space-1);
+  }
+  .composer-box:has(.interrupt) textarea {
+    padding-right: calc(var(--tap) * 2 + var(--space-3));
   }
 }
 

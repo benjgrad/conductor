@@ -18,6 +18,7 @@ import { App } from '../App.js';
 import { AgentAvatar, agentName, AGENT_NAMES, avatarTraits, cardAgent } from './agent-identity.js';
 import { Board } from './Board.js';
 import { COMPOSER_HINT, FINE_POINTER_QUERY } from './Composer.js';
+import { INTERRUPT_ECHO_MARK } from '@conductor/shared';
 import { ContextView } from './ContextView.js';
 import { OutputLog } from './OutputLog.js';
 import { implementerReport } from './review-fixture.js';
@@ -375,6 +376,43 @@ describe('composer', () => {
     await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''));
     // The mock agent replies.
     expect(await panel.findByText(/take that into account/)).toBeTruthy();
+  });
+
+  it('ADR-0049: Interrupt & send (button or Ctrl+Shift+Enter) sends with interrupt: true', async () => {
+    const { calls, panel } = await setup('Add pagination to /orders');
+    const box = panel.getByLabelText('Message');
+    const stop = panel.getByRole<HTMLButtonElement>('button', { name: 'Interrupt & send' });
+    expect(stop.disabled).toBe(true); // nothing typed yet
+    type(box, 'stop, wrong branch');
+    fireEvent.click(stop);
+    await waitFor(() =>
+      expect(calls.messages).toEqual([
+        [SEED_IDS.running.session, { text: 'stop, wrong branch', interrupt: true }],
+      ]),
+    );
+    // The echo is marked, so the thread shows the agent was interrupted.
+    await waitFor(() =>
+      expect(panel.getAllByRole('group', { name: 'Your message' }).at(-1)?.textContent).toBe(
+        `You${INTERRUPT_ECHO_MARK} stop, wrong branch`,
+      ),
+    );
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''));
+    type(box, 'and rebase');
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true, ctrlKey: true });
+    await waitFor(() => expect(calls.messages).toHaveLength(2));
+    expect(calls.messages[1]).toEqual([
+      SEED_IDS.running.session,
+      { text: 'and rebase', interrupt: true },
+    ]);
+    // A slash command is never an interrupt.
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''));
+    type(box, '/context');
+    expect(stop.disabled).toBe(true);
+  });
+
+  it('ADR-0049: no Interrupt & send while answering a question', async () => {
+    const { panel } = await setup('Add audit log table');
+    expect(panel.queryByRole('button', { name: 'Interrupt & send' })).toBeNull();
   });
 
   it('keeps the text and shows the error inline when sending fails', async () => {

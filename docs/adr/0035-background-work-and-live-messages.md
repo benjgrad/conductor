@@ -1,6 +1,6 @@
 # ADR-0035 · Agents run long work in the background and stay reachable
 
-- **Status**: accepted (ticket "Messaging doesn't interrupt running tasks", Ben, 2026-11-04)
+- **Status**: accepted (ticket "Messaging doesn't interrupt running tasks", Ben, 2026-11-04); extended by [ADR-0049](0049-interrupt-and-send.md) (an explicit "Interrupt & send" stops a foreground tool)
 - **Date**: 2026-11-04
 - **Deciders**: Ben (+ the conductor planning and implementing sessions on that ticket)
 - **Extends**: [ADR-0005](0005-claude-code-driver.md) (driver events, the U-028 nudge) and [ADR-0007](0007-live-messages-to-agents.md) (live messages). It reverses neither.

@@ -139,7 +139,7 @@ To see the current settings, run `~/.conductor/bin/conductor-daemon config show`
 The daemon connects first and scans after, so a restart takes the machine offline only briefly. Until the first scan of a start finishes, it reports the repos its last scan found. `service status` shows what it is doing (`phase: connecting`, `scanning` or `ready`), and the log shows a line every 10 seconds while a scan runs. If a root holds many folders that aren't repos, you can make the scan cheaper in `~/.conductor/config.json`:
 
 ```
-"inventory": { "max_depth": 3, "exclude": ["archive", "C:\\big\\data"] }
+"inventory": { "max_depth": 3, "exclude": ["archive", "/srv/big-data"] }
 ```
 
 `max_depth` is how many folders deep to look (1–10, default 6). `exclude` takes folder names (skipped at any level) and full paths.

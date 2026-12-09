@@ -1252,7 +1252,7 @@ button.copy {
 }
 /* ADR-0049: "Interrupt & send" sits left of the send arrow while an agent is working. */
 .composer-box:has(.interrupt) textarea {
-  padding-right: 80px;
+  padding-right: calc(var(--space-8) + var(--space-4));
 }
 .composer-box .interrupt {
   position: absolute;

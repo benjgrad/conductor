@@ -1,4 +1,9 @@
-import { ATTACHMENTS_ONLY_TEXT, type ChunkVia, type EngineEvent } from '@conductor/shared';
+import {
+  ATTACHMENTS_ONLY_TEXT,
+  INTERRUPT_ECHO_MARK,
+  type ChunkVia,
+  type EngineEvent,
+} from '@conductor/shared';
 import type {
   ApplyEventOptions,
   ApplyEventResult,
@@ -84,23 +89,34 @@ async function applyWithAttachments(
  * committed, the text is appended to the output ring as a `user` chunk (Claude does not echo
  * user messages, so this is how the board shows what the human said). 06 §Attachments (chat):
  * with `attach`, the files go with it (`applyWithAttachments`) and the chunk names them.
+ * ADR-0049: `interrupt` stops the agent's running tool first; the chunk starts with
+ * INTERRUPT_ECHO_MARK so the thread shows it.
  */
 export async function sendOperatorMessage(
   deps: MessageDeps,
   sessionId: string,
   text: string,
   attach?: ChatAttachments,
+  opts: { interrupt?: boolean } = {},
 ): Promise<ApplyEventResult> {
   const sent = text === '' ? ATTACHMENTS_ONLY_TEXT : text;
+  const interrupt = opts.interrupt === true;
   const { result, names } = await applyWithAttachments(
     deps,
     sessionId,
-    { type: 'operator.message', text: sent },
+    { type: 'operator.message', text: sent, ...(interrupt ? { interrupt: true } : {}) },
     attach,
     {},
   );
   if (result.status === 'applied') {
-    deps.outputBus.append(sessionId, 'user', chatEchoText(text, names), undefined, deps.via);
+    const echo = chatEchoText(text, names);
+    deps.outputBus.append(
+      sessionId,
+      'user',
+      interrupt ? `${INTERRUPT_ECHO_MARK} ${echo}` : echo,
+      undefined,
+      deps.via,
+    );
   }
   return result;
 }

@@ -5799,6 +5799,8 @@ pub struct SendMessagePayload {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub attachments: ::std::vec::Vec<SendMessagePayloadAttachmentsItem>,
     pub command_id: ::uuid::Uuid,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub interrupt: ::std::option::Option<bool>,
     pub target_command_id: ::uuid::Uuid,
     pub text: ::std::string::String,
 }

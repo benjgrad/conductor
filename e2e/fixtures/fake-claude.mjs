@@ -49,7 +49,10 @@
 //                                       no turn of its own. "$message" in any later string is
 //                                       replaced by its text. A message that arrives when no
 //                                       await_message is waiting (e.g. before the turn reached it)
-//                                       is queued as the next turn.
+//                                       is queued as the next turn. ADR-0049: a stream-json
+//                                       `interrupt` control request while it waits ends the turn
+//                                       at once (result `error_during_execution`, the rest of the
+//                                       turn dropped), as the real CLI stops a running tool.
 //   {"if_exists": {path, then, else}}   play the `then` actions if <cwd>/<path> exists, else the
 //                                       `else` actions (ADR-0009 reviewer scenarios)
 //   {"remove_file": path}               delete a file relative to cwd (must stay inside cwd)
@@ -289,6 +292,8 @@ let lastToolUrl = '';
 let lastMessage = '';
 /** Resolves the pending `await_message` with the next user message, if one is waiting. */
 let messageWaiter = null;
+/** ADR-0049: what `messageWaiter` gets when an `interrupt` control request stops the turn. */
+const INTERRUPTED = Symbol('interrupted');
 
 const subst = (v, answer) =>
   typeof v === 'string'
@@ -390,7 +395,14 @@ async function runTurn(text) {
     if (a.raw !== undefined) process.stdout.write(a.raw + '\n');
     if (a.sleep !== undefined) await new Promise((r) => setTimeout(r, a.sleep));
     if (a.ignore_sigterm) process.on('SIGTERM', () => {});
-    if (a.await_message) lastMessage = await new Promise((r) => (messageWaiter = r));
+    if (a.await_message) {
+      const got = await new Promise((r) => (messageWaiter = r));
+      if (got === INTERRUPTED) {
+        errorSubtype = 'error_during_execution';
+        break;
+      }
+      lastMessage = got;
+    }
     if (a.ask_user !== undefined) await callTool('ask_user', { question: subst(a.ask_user, text) });
     if (a.complete_state !== undefined)
       await callTool('complete_state', {
@@ -439,7 +451,21 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } catch {
     fail('invalid stream-json input line');
   }
-  if (msg.type !== 'user') return; // control messages are ignored by the fake
+  if (msg.type === 'control_request') {
+    // ADR-0049: the CLI acks every control request; `interrupt` stops a turn waiting in
+    // await_message (the "long tool"), and is a no-op otherwise (as when the CLI is idle).
+    out({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: msg.request_id, response: {} },
+    });
+    if (msg.request?.subtype === 'interrupt' && messageWaiter !== null) {
+      const w = messageWaiter;
+      messageWaiter = null;
+      w(INTERRUPTED);
+    }
+    return;
+  }
+  if (msg.type !== 'user') return; // other control messages are ignored by the fake
   if (messageWaiter !== null) {
     // Folded into the running turn (ADR-0007), not queued as a turn of its own.
     const w = messageWaiter;

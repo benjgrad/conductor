@@ -7,6 +7,7 @@ import { request } from 'node:http';
 import {
   API_PATHS,
   diffWorkflow,
+  INTERRUPT_ECHO_MARK,
   validateWorkflow,
   CONDUCTOR_V4,
   CONDUCTOR_V4_DEF,
@@ -1343,6 +1344,34 @@ describe('/mcp for conversational clients', () => {
     const late = await call(a.access, 'message_agent', { ticket: done.ticketId, text: 'More' });
     expect(errorOf(late).code).toBe('wrong_state');
     expect(errorOf(late).message).toContain('reopen_ticket');
+  });
+
+  it('message_agent interrupt: stops the running tool first (ADR-0049); never with as_answer', async () => {
+    const working = await seedAgentSession(a.user.accountId);
+    const sent = await call(a.access, 'message_agent', {
+      ticket: working.ticketId,
+      text: 'Stop, wrong branch',
+      interrupt: true,
+    });
+    expect(sent.body).toEqual({ ok: true, delivered: 'live', waiting_on: 'agent' });
+    expect(engine.calls.at(-1)).toMatchObject({
+      sessionId: working.sessionId,
+      event: { type: 'operator.message', text: 'Stop, wrong branch', interrupt: true },
+    });
+    expect(outputBus.snapshot(working.sessionId).at(-1)).toMatchObject({
+      stream: 'user',
+      text: `${INTERRUPT_ECHO_MARK} Stop, wrong branch`,
+      via: 'mcp',
+    });
+    const before = engine.calls.length;
+    const both = await call(a.access, 'message_agent', {
+      ticket: working.ticketId,
+      text: 'x',
+      as_answer: true,
+      interrupt: true,
+    });
+    expect(errorOf(both).code).toBe('invalid_input');
+    expect(engine.calls.length).toBe(before);
   });
 
   it('wait_for_updates returns the account’s changed tickets after a cursor, or times out', async () => {

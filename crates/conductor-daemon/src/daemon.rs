@@ -271,6 +271,25 @@ struct AgentProc {
     /// BUG-1: a kill was sent (stop_agent): later kills of the same process are no-ops.
     kill_requested: bool,
     end_timer: Option<Timer>,
+    /// ADR-0049: an "Interrupt & send" whose interrupted turn hasn't ended yet. Its text is
+    /// written when that turn ends (or after `interrupt_grace_ms`).
+    interrupt: Option<PendingInterrupt>,
+}
+
+/// ADR-0049: a human's message held until the turn it interrupted ends.
+struct PendingInterrupt {
+    text: String,
+    timer: Timer,
+}
+
+/// ADR-0049: what the agent reads after a human interrupted it, ahead of the human's text.
+pub const INTERRUPTED_NOTE: &str = "[conductor: a human interrupted the step you were running to \
+     send this. That tool call was stopped; if its command is still needed, rerun it with \
+     run_in_background so you stay reachable.]";
+
+/// ADR-0049: the text written to the agent after an interrupt.
+pub fn interrupted_text(text: &str) -> String {
+    format!("{INTERRUPTED_NOTE}\n\n{text}")
 }
 
 /// A start_session preparing its worktree.
@@ -1954,6 +1973,7 @@ impl Core {
                 exited: false,
                 kill_requested: false,
                 end_timer: None,
+                interrupt: None,
             },
         );
         let starting = self.end_starting(st, &sid, starting_id).unwrap_or(starting);
@@ -2095,6 +2115,14 @@ impl Core {
                 );
             }
             DriverEvent::Output { stream, text } => {
+                // ADR-0049: the agent is working, so a turn is running (also one the CLI started
+                // by itself, e.g. when a background job finished).
+                if matches!(
+                    stream,
+                    OutputStream::Assistant | OutputStream::ToolUse | OutputStream::ToolResult
+                ) {
+                    a.turn_over = false;
+                }
                 match stream {
                     OutputStream::Assistant => {
                         let joined = if a.last_output.is_empty() {
@@ -2206,6 +2234,27 @@ impl Core {
             }
             DriverEvent::TurnEnd { subtype, .. } => {
                 a.turn_over = true;
+                // ADR-0049: the turn a human interrupted has ended: deliver their message now. Its
+                // turn owes the outcome, so this one is neither nudged nor parked.
+                if let Some(pending) = a.interrupt.take() {
+                    pending.timer.cancel();
+                    if a.completed || a.ask_pending {
+                        let text = "conductor: message not delivered: the agent reported an outcome as it was interrupted";
+                        self.send_output(st, sid, token, "debug", text);
+                    } else {
+                        self.deliver_interrupted(
+                            st,
+                            sid,
+                            aid,
+                            &pending.text,
+                            "the interrupted step ended",
+                        );
+                        return;
+                    }
+                }
+                let Some(a) = st.agents.get_mut(&aid) else {
+                    return;
+                };
                 // ADR-0005: turn_end stays in the daemon. After complete_state → end() (kill
                 // after a grace period); after ask_user → parked, alive and idle.
                 if a.completed {
@@ -2364,12 +2413,111 @@ impl Core {
             self.finish(m, false, Some("agent_parked"));
             return Ok(());
         }
+        let aid = st.live_agent(&m.sid).unwrap_or_default();
+        if p.interrupt == Some(true) {
+            return self.interrupt_and_send(st, m, aid, p.text);
+        }
+        let Some(a) = st.agents.get_mut(&aid) else {
+            self.finish(m, false, Some("no_live_process"));
+            return Ok(());
+        };
         if a.session.send_message(&p.text).is_err() {
             self.finish(m, false, Some("no_live_process"));
             return Ok(());
         }
+        // A message to an idle process starts a turn (ADR-0035); mid-turn this changes nothing.
+        a.turn_over = false;
         self.finish(m, true, None);
         Ok(())
+    }
+
+    /// ADR-0049 ("Interrupt & send"): stop the tool the agent is running, then write the text once
+    /// the interrupted turn ends (`TurnEnd`), with a note saying it was stopped. An idle agent
+    /// (its turn over, e.g. waiting on background jobs) has nothing to stop: the text is written
+    /// at once, as a plain message. If the turn hasn't ended after `interrupt_grace_ms` (an old CLI
+    /// ignoring the request), the text is written anyway. A second interrupt while one is held
+    /// joins its text.
+    fn interrupt_and_send(
+        &self,
+        st: &mut State,
+        m: Meta,
+        aid: u64,
+        text: String,
+    ) -> Result<(), String> {
+        let sid = m.sid;
+        let Some(a) = st.agents.get_mut(&aid) else {
+            self.finish(m, false, Some("no_live_process"));
+            return Ok(());
+        };
+        let token = a.fencing_token;
+        if let Some(pending) = a.interrupt.as_mut() {
+            pending.text = format!("{}\n\n{text}", pending.text);
+            self.finish(m, true, None);
+            return Ok(());
+        }
+        if a.turn_over {
+            if a.session.send_message(&text).is_err() {
+                self.finish(m, false, Some("no_live_process"));
+                return Ok(());
+            }
+            a.turn_over = false;
+            self.finish(m, true, None);
+            return Ok(());
+        }
+        if a.session.interrupt().is_err() {
+            self.finish(m, false, Some("no_live_process"));
+            return Ok(());
+        }
+        let grace = self.config.interrupt_grace_ms;
+        let timer = self.after(st, grace, move |core, st, id| {
+            let Some(a) = st.agents.get_mut(&aid) else {
+                return;
+            };
+            if a.interrupt.as_ref().is_none_or(|p| p.timer.id != id) {
+                return;
+            }
+            let Some(pending) = a.interrupt.take() else {
+                return;
+            };
+            core.deliver_interrupted(
+                st,
+                sid,
+                aid,
+                &pending.text,
+                "the interrupted step did not end in time",
+            );
+        });
+        if let Some(a) = st.agents.get_mut(&aid) {
+            a.interrupt = Some(PendingInterrupt { text, timer });
+        }
+        self.send_output(
+            st,
+            sid,
+            token,
+            "debug",
+            "conductor: interrupting the agent's running step for a human message",
+        );
+        self.finish(m, true, None);
+        Ok(())
+    }
+
+    /// ADR-0049: write a held message after its interrupt, with the note. `why` goes in the debug
+    /// line. Leaves `nudged` and `ask_pending` alone, like any message (ADR-0007).
+    fn deliver_interrupted(&self, st: &mut State, sid: Uuid, aid: u64, text: &str, why: &str) {
+        let Some(a) = st.agents.get_mut(&aid) else {
+            return;
+        };
+        let token = a.fencing_token;
+        let delivered = a.session.send_message(&interrupted_text(text)).is_ok();
+        if delivered {
+            a.turn_over = false;
+        }
+        let line = if delivered {
+            format!("conductor: {why}; message sent to the agent")
+        } else {
+            format!("conductor: {why}; message not delivered (the process has exited)")
+        };
+        self.send_output(st, sid, token, "debug", &line);
     }
 
     fn command_runner(&self, st: &mut State) -> Arc<dyn CommandRunner> {

@@ -301,6 +301,10 @@ pub trait DriverSession: Send + Sync {
     fn send_input(&self, text: &str) -> Result<(), DriverError>;
     /// ADR-0007: a human's message to the running agent. Not an answer: a pending ask_user stays.
     fn send_message(&self, text: &str) -> Result<(), DriverError>;
+    /// ADR-0049 ("Interrupt & send"): stop the tool the agent is running now. The CLI ends the
+    /// turn at once (a `turn_end`, `error_during_execution`); while idle it is a no-op. Background
+    /// jobs keep running.
+    fn interrupt(&self) -> Result<(), DriverError>;
     /// ADR-0023: a human's decision for a held permission prompt. A driver without permission
     /// prompts holds none.
     fn resolve_permission(

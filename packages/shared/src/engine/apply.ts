@@ -403,7 +403,7 @@ function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
       failSession(st, 'cancelled', e.reason ?? 'operator_cancel');
       return null;
     case 'operator.message':
-      return onMessage(st, e.text);
+      return onMessage(st, e.text, e.interrupt === true);
     case 'action.completed':
       // A gate step's actions / conditions phase waits for one (handleStep); outside one, only a
       // watch's evaluation (ADR-0037 P1).
@@ -434,14 +434,17 @@ function onSpend(st: Step, claudeSessionId: string, totalUsd: number): void {
  * ADR-0007: a human's message to the running agent. Only while `running` an agent state whose
  * process is live (a parked `needs_input` session is answered through input.provided instead).
  * One `send_message` effect; nothing else changes: no transition, no status, no deadline.
+ * ADR-0049: `interrupt` rides on the effect (the daemon stops the running tool first).
  */
-function onMessage(st: Step, text: string): ApplyIgnoreReason | null {
+function onMessage(st: Step, text: string, interrupt: boolean): ApplyIgnoreReason | null {
   if (st.s.status !== 'running' || st.state?.type !== 'agent' || !st.s.agent_process_live) {
     return 'wrong_status';
   }
   // ADR-0020 §2: QA judges independently, like a reviewer.
   if (isQaState(st.state)) return 'wrong_status';
-  st.emit({ type: 'send_message', text });
+  st.emit(
+    interrupt ? { type: 'send_message', text, interrupt: true } : { type: 'send_message', text },
+  );
   return null;
 }
 

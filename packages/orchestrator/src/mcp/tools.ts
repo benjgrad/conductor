@@ -1065,20 +1065,24 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
     {
       title: 'Message the agent',
       description:
-        'Send instructions or a correction to the working agent, or ask it for a report. ' +
+        'Send instructions to the working agent, or ask it for a report. ' +
         'Refused (question_open) while it waits on a question, unless as_answer. A finished ' +
         'ticket needs reopen_ticket.',
       inputSchema: {
         ticket: z.string().max(64),
         text: z.string().min(1).max(10_000),
-        as_answer: z
-          .boolean()
-          .optional()
-          .describe('Deliver as the answer to the agent’s open question'),
+        as_answer: z.boolean().optional().describe('Answer its open question'),
+        interrupt: z.boolean().optional().describe('Stop its running tool first'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    async ({ ticket, text, as_answer }) => {
+    async ({ ticket, text, as_answer, interrupt }) => {
+      if (as_answer === true && interrupt === true) {
+        return fail(
+          'invalid_input',
+          'interrupt and as_answer don’t go together: an agent waiting on its question runs nothing to interrupt.',
+        );
+      }
       const s = await sessionOf(ticket);
       if ('error' in s) return s.error;
       const d = (await loadSessionDetail(db, outputBus, s.sessionId))!;
@@ -1109,6 +1113,8 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
         { engine, outputBus, via: 'mcp' },
         s.sessionId,
         text,
+        undefined,
+        { interrupt: interrupt === true },
       );
       if (result.status !== 'applied') {
         const { code } = httpForApplyResult('message', result);

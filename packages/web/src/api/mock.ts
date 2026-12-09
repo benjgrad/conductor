@@ -62,6 +62,7 @@ import {
   ResetRequestSchema,
   RETURN_TO,
   SendMessageRequestSchema,
+  INTERRUPT_ECHO_MARK,
   SignupRequestSchema,
   TransitionSessionRequestSchema,
   FreshConversationRequestSchema,
@@ -2161,9 +2162,11 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         }
         const ids = parsed.data.attachment_ids ?? [];
         const text = parsed.data.text;
+        const echo = linkChatUploads(card.ticket_id, sessionId, card.workflow_state, ids, text);
+        // ADR-0049: the orchestrator marks an "Interrupt & send" message's chunk.
         api.pushOutput(
           sessionId,
-          linkChatUploads(card.ticket_id, sessionId, card.workflow_state, ids, text),
+          parsed.data.interrupt === true ? `${INTERRUPT_ECHO_MARK} ${echo}` : echo,
           'user',
         );
         // The panel refetches the ticket (its "Added in chat" files).

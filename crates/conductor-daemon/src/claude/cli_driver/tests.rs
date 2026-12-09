@@ -1096,6 +1096,40 @@ async fn send_message_is_folded_into_the_running_turn() {
     assert_eq!(s.send_message("late"), Err(DriverError::Exited));
 }
 
+/// ADR-0049: `interrupt()` writes a stream-json `interrupt` control request; the turn running a
+/// long step ends at once (`error_during_execution`), and a message after it runs as a turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupt_ends_the_running_turn_and_a_message_runs_next() {
+    let ctx = Ctx::new().await;
+    let (s, t) = ctx.start(ctx.opts(json!([
+        [{"say": "running"}, {"await_message": true}, {"say": "never"}],
+        [{"say": "next"}],
+    ])));
+    t.output("running").await;
+    s.interrupt().unwrap();
+    t.turn_ends(1).await;
+    assert!(!t.has(&out(OutputStream::Assistant, "never")));
+    s.send_message("stop").unwrap();
+    t.turn_ends(2).await;
+    s.end();
+    t.exit().await;
+    assert_eq!(s.interrupt(), Err(DriverError::Exited));
+}
+
+#[test]
+fn control_request_line_is_the_sdk_shape() {
+    let line = control_request_line("interrupt", "conductor-interrupt-1");
+    assert!(line.ends_with('\n'));
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({
+            "type": "control_request",
+            "request_id": "conductor-interrupt-1",
+            "request": { "subtype": "interrupt" },
+        })
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn send_message_is_not_an_answer_a_pending_question_stays_pending() {
     let ctx = Ctx::new().await;

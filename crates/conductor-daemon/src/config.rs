@@ -103,6 +103,9 @@ pub struct DaemonConfig {
     /// After `complete_state` + `turn_end` the daemon calls end(); kill() if still alive after
     /// this.
     pub end_grace_ms: u64,
+    /// ADR-0049: after an "Interrupt & send", the message waits for the interrupted turn to end;
+    /// if it hasn't ended after this long, the message is written anyway.
+    pub interrupt_grace_ms: u64,
     /// Grace passed to DriverSession.kill (SIGTERM → SIGKILL).
     pub kill_grace_ms: u64,
     /// The commit identity agents use (`GIT_AUTHOR_*` / `GIT_COMMITTER_*`): see
@@ -717,6 +720,7 @@ pub fn load_config_with(
             factor: 2.0,
         },
         end_grace_ms: 10_000,
+        interrupt_grace_ms: 15_000,
         kill_grace_ms: 5_000,
         git_name,
         git_email,

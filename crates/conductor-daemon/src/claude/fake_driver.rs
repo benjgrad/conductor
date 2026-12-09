@@ -52,6 +52,8 @@ pub enum FakeTurnAction {
         signal: Option<String>,
     },
     /// ADR-0007: the turn pauses until a `send_message` arrives, then the rest of it plays.
+    /// ADR-0049: an `interrupt` while paused here drops the rest and ends the turn
+    /// (`error_during_execution`), like the CLI stopping a long foreground tool.
     AwaitMessage,
     /// ADR-0023: Claude calls the permission prompt tool: emits `permission_request` and the call
     /// is held (the turn goes on, unlike the real CLI; tests read `permission_replies`).
@@ -230,6 +232,8 @@ type Paused = (Vec<FakeTurnAction>, usize, bool);
 enum Step {
     RunTurn(String),
     Resume(Paused),
+    /// ADR-0049: the paused turn was interrupted: it ends now.
+    Interrupted,
     Exit(Option<i32>, Option<String>),
 }
 
@@ -238,6 +242,10 @@ struct State {
     events: Vec<DriverEvent>,
     inputs: Vec<String>,
     messages: Vec<String>,
+    /// ADR-0049: how many times `interrupt()` was called.
+    interrupts: u32,
+    /// ADR-0049: interrupts are counted but stop nothing (an old CLI that ignores the request).
+    ignore_interrupts: bool,
     paused: Option<Paused>,
     ended: bool,
     killed: bool,
@@ -319,6 +327,16 @@ impl FakeDriverSession {
     /// Every `send_message` text, in order (ADR-0007).
     pub fn messages(&self) -> Vec<String> {
         self.st().messages.clone()
+    }
+
+    /// ADR-0049: how many times `interrupt()` was called.
+    pub fn interrupts(&self) -> u32 {
+        self.st().interrupts
+    }
+
+    /// ADR-0049: from now on `interrupt()` stops nothing (an old CLI ignoring the request).
+    pub fn ignore_interrupts(&self) {
+        self.st().ignore_interrupts = true;
     }
 
     pub fn ended(&self) -> bool {
@@ -430,6 +448,15 @@ impl FakeDriverSession {
         match step {
             Step::Exit(code, signal) => self.exit(s, code, signal, out),
             Step::Resume((actions, from, exhausted)) => self.play(s, actions, from, exhausted, out),
+            Step::Interrupted => Self::emit(
+                s,
+                out,
+                DriverEvent::TurnEnd {
+                    is_error: true,
+                    subtype: "error_during_execution".into(),
+                    permission_denials: 0,
+                },
+            ),
             Step::RunTurn(input) => {
                 if s.exited {
                     return;
@@ -695,6 +722,22 @@ impl DriverSession for FakeDriverSession {
         };
         if let Some(p) = resume {
             self.queue(Step::Resume(p));
+        }
+        Ok(())
+    }
+
+    /// ADR-0049: a turn paused at `AwaitMessage` ends at once; otherwise a no-op (as the CLI).
+    fn interrupt(&self) -> Result<(), DriverError> {
+        let stopped = {
+            let mut s = self.st();
+            if s.exited {
+                return Err(DriverError::Exited);
+            }
+            s.interrupts += 1;
+            !s.ignore_interrupts && s.paused.take().is_some()
+        };
+        if stopped {
+            self.queue(Step::Interrupted);
         }
         Ok(())
     }

@@ -8,7 +8,7 @@ import {
   isAgentRequest,
   type SessionDetail,
 } from '@conductor/shared';
-import { Paperclip } from 'lucide-react';
+import { OctagonX, Paperclip } from 'lucide-react';
 import {
   useId,
   useLayoutEffect,
@@ -129,6 +129,9 @@ export function composerPlaceholder(
 /** FR-3: the keyboard hint, only where there is a keyboard and a mouse. */
 export const FINE_POINTER_QUERY = '(pointer: fine)';
 export const COMPOSER_HINT = 'Enter to send · Shift+Enter for a new line';
+/** ADR-0049: the hint while an agent is working, with the "Interrupt & send" shortcut. */
+export const COMPOSER_HINT_INTERRUPT = `${COMPOSER_HINT} · Ctrl+Shift+Enter to interrupt & send`;
+export const INTERRUPT_TITLE = 'Interrupt & send: stop what the agent is running and send this now';
 
 /** Textarea grows to about this many lines, then scrolls. */
 const MAX_LINES = 6;
@@ -154,6 +157,8 @@ export function Composer({
   const sessionId = detail.card.session_id;
   const request = detail.pending_input;
   const m = composerMode(detail);
+  /** ADR-0049: an agent is working in its own state (not conductor's step), so it can be stopped. */
+  const canInterrupt = m.mode === 'message' && m.resumes === undefined;
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const inflight = useRef(false);
@@ -223,7 +228,7 @@ export function Composer({
     }
   }
 
-  function deliver(body: string) {
+  function deliver(body: string, interrupt = false) {
     if (sessionId === null) return;
     const files = uploads.ids.length > 0 ? { attachment_ids: uploads.ids } : {};
     if (request) {
@@ -231,7 +236,9 @@ export function Composer({
         api.answer(sessionId, { input_request_id: request.id, answer: body, ...files }),
       );
     } else if (m.mode === 'message') {
-      void call(() => api.sendMessage(sessionId, { text: body, ...files }));
+      // ADR-0049: "Interrupt & send" stops the agent's running tool first.
+      const stop = interrupt ? { interrupt: true } : {};
+      void call(() => api.sendMessage(sessionId, { text: body, ...files, ...stop }));
     } else if (m.mode === 'reopen') {
       void call(async () => {
         const res = await api.reopen(sessionId, { text: body, ...files });
@@ -271,7 +278,8 @@ export function Composer({
     }
   }
 
-  function submit() {
+  /** `interrupt` (ADR-0049): only for a message to a working agent; a slash command never is. */
+  function submit(interrupt = false) {
     if (busy || m.mode === 'off') return;
     if (menuOpen) {
       runCommand(items[activeIndex]!);
@@ -292,7 +300,7 @@ export function Composer({
       else setError(`/${slash.name} isn’t available right now`);
       return;
     }
-    deliver(body);
+    deliver(body, interrupt && canInterrupt);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -321,6 +329,12 @@ export function Composer({
     if (e.key === 'Escape' && (help || confirmCancel)) {
       setHelp(false);
       setConfirmCancel(false);
+      return;
+    }
+    // ADR-0049: Ctrl/Cmd+Shift+Enter is "Interrupt & send" (a new line otherwise needs Shift only).
+    if (e.key === 'Enter' && e.shiftKey && (e.ctrlKey || e.metaKey) && canInterrupt) {
+      e.preventDefault();
+      submit(true);
       return;
     }
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -489,8 +503,25 @@ export function Composer({
           aria-autocomplete="list"
           aria-activedescendant={menuOpen ? `${listId}-${items[activeIndex]!.name}` : undefined}
         />
+        {canInterrupt && (
+          <button
+            type="button"
+            className="interrupt"
+            aria-label="Interrupt & send"
+            title={INTERRUPT_TITLE}
+            disabled={busy || !ready || parseSlash(text.trim()) !== null}
+            onClick={() => submit(true)}
+          >
+            <OctagonX size={18} aria-hidden="true" />
+          </button>
+        )}
         {reopening ? (
-          <button type="button" className="reopen" disabled={busy || !ready} onClick={submit}>
+          <button
+            type="button"
+            className="reopen"
+            disabled={busy || !ready}
+            onClick={() => submit()}
+          >
             Reopen
           </button>
         ) : (
@@ -500,7 +531,7 @@ export function Composer({
             aria-label={answering ? 'Send answer' : 'Send'}
             title={answering ? 'Send answer' : 'Send'}
             disabled={busy || m.mode === 'off' || !ready}
-            onClick={submit}
+            onClick={() => submit()}
           >
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
               <path
@@ -520,7 +551,11 @@ export function Composer({
           {m.reason}
         </p>
       )}
-      {hint && <p className="composer-hint muted">{COMPOSER_HINT}</p>}
+      {hint && (
+        <p className="composer-hint muted">
+          {canInterrupt ? COMPOSER_HINT_INTERRUPT : COMPOSER_HINT}
+        </p>
+      )}
       {m.mode === 'message' && m.resumes === 'wait' && (
         <p className="composer-reason muted">
           Conductor is waiting on the PR’s checks. A message stops the wait: {agentName} picks the

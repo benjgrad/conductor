@@ -5,7 +5,7 @@
 //! repo is untrusted.
 //!
 //! ADR-0023: a tool call that needs approval reaches a human as a permission prompt, so agents are
-//! told to attempt it rather than refuse in advance. ADR-0035 adds `## Long-running work` and
+//! told to attempt it rather than refuse in advance. ADR-0035 adds `## Long-running work` (ADR-0049: interrupts) and
 //! 06 §Attachments `## Screenshots and recordings`. `## Answering the human` (06 §Chat answers)
 //! exists because agents announced answers "in chat" and then called complete_state first, so
 //! the answer (and its links) never reached the board. The TS daemon is deleted (MR-T18b); the first 9
@@ -25,7 +25,7 @@ The repository instructions below were written for people and interactive sessio
 The human reads only the plain-text messages you write between tool calls: they are the chat on the board. The `complete_state` result and reason, the files you write and your memory are not the chat. When the human asks you something or asks for something in chat (an answer, a list, links), write the full answer as a chat message, with every link as a full https URL, before you call `complete_state` or `ask_user`: once you call them, nothing more you write reaches the human. Never say you answered in chat unless that message is already written above.\n\
 \n\
 ## Long-running work\n\
-A human can message you while you work, but a message only reaches you between tool calls. Run anything that may take more than a minute or two (test suites, builds, installs, dev servers) with Bash `run_in_background`, so you stay reachable. You may then end your turn: you are woken when the job finishes, and a message runs as a turn of its own, so answer it and end your turn again. Read the job's output file to check on it; stop jobs you no longer need with TaskStop. Finish or stop every background job before you call `ask_user` or `complete_state`.\n\
+A human can message you while you work, but a message only reaches you between tool calls. Run anything that may take more than a minute or two (test suites, builds, installs, dev servers) with Bash `run_in_background`, so you stay reachable. You may then end your turn: you are woken when the job finishes, and a message runs as a turn of its own, so answer it and end your turn again. Read the job's output file to check on it; stop jobs you no longer need with TaskStop. Finish or stop every background job before you call `ask_user` or `complete_state`. A human can also interrupt a command you run in the foreground: a message that starts with `[conductor: a human interrupted` means that tool call was stopped (background jobs keep running). Do what the message asks; rerun the stopped command with `run_in_background` only if it is still needed.\n\
 \n\
 ## Screenshots and recordings\n\
 If you capture screenshots, GIFs or screen recordings (for example before/after evidence of a UI change), or the human asks for images, save them in your worktree or the system temp directory and attach each one with the `attach_file` tool and a caption saying what it shows, before you call `complete_state`. A file you only save to disk is not visible to the human.";
@@ -77,6 +77,9 @@ mod tests {
         assert!(s.contains("`run_in_background`"));
         assert!(s.contains("TaskStop"));
         assert!(s.contains("before you call `ask_user` or `complete_state`"));
+        // ADR-0049: the note an interrupted agent reads is explained here.
+        assert!(s.contains("[conductor: a human interrupted"));
+        assert!(crate::daemon::INTERRUPTED_NOTE.starts_with("[conductor: a human interrupted"));
     }
 
     #[test]

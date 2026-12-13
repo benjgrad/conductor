@@ -650,7 +650,8 @@ export type BoardPending = z.infer<typeof BoardPendingSchema>;
 /**
  * M2 (ADR-0013 §Routing): why a Queued card waits. What no online machine of the account has:
  * the repo (`missing_repo`), then the capability keys (e.g. `cli:az:authed`). `exclusive_to`: the
- * names of the machines whose `repo_exclusive` claims the repo, when none of them is online;
+ * names of the only machines that may take it, when none of them is online: those whose
+ * `repo_exclusive` claims the repo, or the ticket's own machines (`repo_allow_machines`);
  * `excluded_by_rule`: every online machine with the repo is excluded by its own `repo_allow`.
  */
 export const BoardCardRoutingSchema = z.object({
@@ -1969,7 +1970,14 @@ export const CreateTicketRequestSchema = z.object({
   /** ADR-0036: P0–P4, lower is more urgent; P3 by default. */
   priority: TicketPrioritySchema.default(DEFAULT_TICKET_PRIORITY),
   required_tags: z.array(z.string()).default([]),
+  /** Machine ids that may take it (null = any); validated against the account's machines. */
   repo_allow_machines: z.array(z.string()).nullable().default(null),
+  /**
+   * The machines that may work on it: ids or names (name or hostname, any case), resolved like a
+   * schedule's `machines` and stored as `repo_allow_machines`. Absent = any machine; an empty list,
+   * an unknown or ambiguous name, or sending it with `repo_allow_machines` is 400 (path `machines`).
+   */
+  machines: z.array(z.string().min(1).max(200)).max(10).optional(),
   external_ref: z.string().nullable().default(null),
   /**
    * ADR-0011: work or personal. WF-T03: when absent, the server takes the kind of the account's

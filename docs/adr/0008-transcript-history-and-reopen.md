@@ -70,3 +70,10 @@ Facts we rely on:
 
 ## Amendment (M2-T34, 2026-10-29): a reopen takes the newest workflow version
 The reopened session used to copy the old session's `workflow_version`. It now takes the newest version of the same workflow id when that version has `def.start` (where a reopen always enters), and the ticket's `workflow_version` follows (`reopenVersion`, `orchestrator/src/engine/repin.ts`; [05 §Versioning](../design/05-workflow-engine.md#versioning)). The cause: ticket UX-11 was reopened on conductor v2 and closed itself a second time through v2's personal `done`, which v4 removes. Branch, context and Claude session still carry over unchanged; `operator.reopen` records `workflow_version: {from, to}` when it changed. The rest of this ADR stands.
+
+## Amendment (2026-12-13, ticket ffc96327): a reopen moves off a machine the rules no longer allow
+
+The reopen pin (§2) runs a reopened session only on the machine its branch ran on. Once the repo rules exclude that machine (another machine holds the repo in `repo_exclusive`, the ticket's own `repo_allow_machines` leaves it out, its own `repo_allow` no longer matches, or it is revoked), no machine may ever claim the ticket: the pin and the rule contradict each other. This is what kept 3dprinting ticket 66ac866d on a Mac that should never have had it.
+
+So `reopenSession` checks that machine (`machineMayTake`, `gateway/routing.ts`). When it may not take the ticket, the reopen **moves**: a new branch, no Claude session id to resume (the agent gets the state's full prompt with the reopen text, and the context's earlier state results), and no machine-lost or pause mark; the `operator.reopen` event records `moved_from_machine`. Unpushed work on the old machine's branch stays there; the reopen text should say what to redo. A machine that is only offline is not a move (TD-088 still holds for it). A paused ticket moves by Cancel, then Reopen.
+

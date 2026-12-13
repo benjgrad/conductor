@@ -1178,6 +1178,13 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
           throw new ApiRequestError(400, 'bad_request', `unknown workflow "${req.workflow_id}"`);
         }
         if (req.base !== undefined) refuseBase(req.base, req.workflow_id);
+        // As the server: `machines` (ids or names) becomes repo_allow_machines; [] is refused.
+        if (req.machines !== undefined) {
+          if (req.machines.length === 0) {
+            throw scheduleBadRequest('machines', 'machines must name at least one machine');
+          }
+          return addTicket({ ...req, repo_allow_machines: resolveScheduleMachines(req.machines) });
+        }
         return addTicket(req);
       }),
 

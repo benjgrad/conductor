@@ -460,7 +460,8 @@ describe('/mcp', () => {
     // The tool set Ben approved (2026-10-30), plus ADR-0030's workflow tools, ADR-0032's
     // schedules and ADR-0033's advisor tools (P2: get_process_report, get_insight; P3:
     // propose_change, list_change_proposals, apply_change), R17's simulate_workflow and ADR-0047's
-    // list_memories / delete_memory, and ADR-0048's pause_ticket / resume_ticket: nothing else.
+    // list_memories / delete_memory, ADR-0048's pause_ticket / resume_ticket and the machine repo
+    // rules (get_machine_repo_rules / set_machine_repo_rules, ticket ffc96327): nothing else.
     expect(names.sort()).toEqual([
       'adopt_default_workflow',
       'answer_input',
@@ -472,6 +473,7 @@ describe('/mcp', () => {
       'delete_memory',
       'delete_schedule',
       'get_insight',
+      'get_machine_repo_rules',
       'get_process_metrics',
       'get_process_report',
       'get_repo_checks',
@@ -496,6 +498,7 @@ describe('/mcp', () => {
       'save_schedule',
       'save_workflow',
       'search_tickets',
+      'set_machine_repo_rules',
       'set_repo_checks',
       'simulate_workflow',
       'take_transition',
@@ -993,6 +996,114 @@ describe('/mcp tools (approved set)', () => {
       }),
     ]);
     expect((await call(b.access, 'list_machines', {})).body.machines).toEqual([]);
+  });
+
+  it('machine repo rules: set, read back, validated like the drawer, and conflicts refused', async () => {
+    const a = await minted();
+    const b = await minted();
+    const insert = async (accountId: string, name: string) => {
+      const id = `mcp-r-${randomBytes(4).toString('hex')}`;
+      await db.pool.query(
+        'INSERT INTO machine (id, account_id, name, hostname, os, arch, cpu_total, mem_total_mb, ' +
+          'disk_free_mb, budget_cpu, budget_mem_mb, max_sessions, max_concurrent_builds) ' +
+          "VALUES ($1, $2, $3, $4, 'linux', 'x64', 8, 16000, 100000, 4, 8000, 2, 1)",
+        [id, accountId, name, `${name.toLowerCase()}.local`],
+      );
+      return id;
+    };
+    const server = await insert(a.user.accountId, 'Server');
+    const mac = await insert(a.user.accountId, 'Mac');
+    const repo = 'github.com/benjgrad/3dprinting';
+
+    // By name (any case), the pattern's host lower-cased as the drawer stores it.
+    const set = await call(a.access, 'set_machine_repo_rules', {
+      machine: 'server',
+      repo_exclusive: [`GitHub.com/benjgrad/3dprinting`, repo],
+    });
+    expect(set.isError).toBe(false);
+    expect(set.body).toMatchObject({
+      ok: true,
+      id: server,
+      repo_exclusive: [repo],
+      repo_allow: null,
+    });
+    const got = await call(a.access, 'get_machine_repo_rules', { machine: mac });
+    expect(got.body).toMatchObject({
+      id: mac,
+      name: 'Mac',
+      repo_exclusive: [],
+      exclusive_elsewhere: [{ machine: 'Server', repo_exclusive: [repo] }],
+    });
+    expect((await call(a.access, 'list_machines', {})).body.machines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: server, repo_exclusive: [repo] })]),
+    );
+
+    // The same pattern on another machine is a conflict; a bad pattern is refused; so is nothing.
+    const clash = await call(a.access, 'set_machine_repo_rules', {
+      machine: 'Mac',
+      repo_exclusive: [repo],
+    });
+    expect(clash.isError).toBe(true);
+    expect(JSON.stringify(clash.body)).toContain('conflict');
+    for (const bad of [['*'], ['github.com/*']]) {
+      const r = await call(a.access, 'set_machine_repo_rules', { machine: 'Mac', repo_allow: bad });
+      expect(r.isError).toBe(true);
+      expect(JSON.stringify(r.body)).toContain('bad_request');
+    }
+    expect((await call(a.access, 'set_machine_repo_rules', { machine: 'Mac' })).isError).toBe(true);
+    // repo_allow: a list, then null (any repo) again.
+    await call(a.access, 'set_machine_repo_rules', {
+      machine: 'Mac',
+      repo_allow: ['github.com/acme/*'],
+    });
+    expect(
+      (await call(a.access, 'get_machine_repo_rules', { machine: 'Mac' })).body.repo_allow,
+    ).toEqual(['github.com/acme/*']);
+    await call(a.access, 'set_machine_repo_rules', { machine: 'Mac', repo_allow: null });
+    expect(
+      (await call(a.access, 'get_machine_repo_rules', { machine: 'Mac' })).body.repo_allow,
+    ).toBeNull();
+    // Another account's machine is unknown.
+    const other = await call(b.access, 'get_machine_repo_rules', { machine: server });
+    expect(other.isError).toBe(true);
+    expect(JSON.stringify(other.body)).toContain('not_found');
+  });
+
+  it('create_ticket takes machines by name or id, and get_ticket shows them', async () => {
+    const a = await minted();
+    const id = `mcp-t-${randomBytes(4).toString('hex')}`;
+    await db.pool.query(
+      'INSERT INTO machine (id, account_id, name, hostname, os, arch, cpu_total, mem_total_mb, ' +
+        'disk_free_mb, budget_cpu, budget_mem_mb, max_sessions, max_concurrent_builds) ' +
+        "VALUES ($1, $2, 'Server', 'srv', 'linux', 'x64', 8, 16000, 100000, 4, 8000, 2, 1)",
+      [id, a.user.accountId],
+    );
+    const base = {
+      title: 'Pinned',
+      repo: 'github.com/acme/app',
+      body: '## Goal\nX.',
+      kind: 'work',
+    };
+    const created = await call(a.access, 'create_ticket', { ...base, machines: ['server', id] });
+    expect(created.isError).toBe(false);
+    const ticket = created.body.id as string;
+    const stored = await db.pool.query<{ repo_allow_machines: string[] | null }>(
+      'SELECT repo_allow_machines FROM ticket WHERE id = $1',
+      [ticket],
+    );
+    expect(stored.rows[0]!.repo_allow_machines).toEqual([id]);
+    expect((await call(a.access, 'get_ticket', { ticket })).body.machines).toEqual([
+      { id, name: 'Server' },
+    ]);
+    const any = await call(a.access, 'create_ticket', base);
+    expect(
+      (await call(a.access, 'get_ticket', { ticket: any.body.id as string })).body.machines,
+    ).toBeNull();
+    for (const machines of [['Nope'], []]) {
+      const bad = await call(a.access, 'create_ticket', { ...base, machines });
+      expect(bad.isError).toBe(true);
+      expect(JSON.stringify(bad.body)).toContain('machines');
+    }
   });
 
   it('every ticket tool answers not_found for another account’s ticket', async () => {

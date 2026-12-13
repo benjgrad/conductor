@@ -24,6 +24,7 @@ import { withTransaction } from '../db/index.js';
 import type { TicketScheduleRow } from '../db/types.js';
 import { seedRoutineWorkflow } from '../engine/seed.js';
 import type { Db } from '../main.js';
+import { accountMachines, resolveMachineRefs } from '../machines/resolve.js';
 import { fireSchedule } from './fire.js';
 
 // ADR-0032: recurring tickets. One set of functions behind both the REST routes (/api/schedules)
@@ -114,21 +115,6 @@ export function toScheduleDto(
   };
 }
 
-interface MachineRef {
-  id: string;
-  name: string | null;
-  hostname: string;
-}
-
-async function accountMachines(q: Queryable, accountId: string): Promise<MachineRef[]> {
-  const r = await q.query<MachineRef>(
-    'SELECT id, name, hostname FROM machine WHERE account_id = $1 AND revoked_at IS NULL ' +
-      'ORDER BY id',
-    [accountId],
-  );
-  return r.rows;
-}
-
 /**
  * Machine ids or names (name or hostname, case-insensitive) → the account's unrevoked machine ids.
  * null / [] = any machine.
@@ -139,26 +125,9 @@ async function resolveMachines(
   refs: readonly string[] | null,
 ): Promise<{ ok: true; ids: string[] | null } | ScheduleFailure> {
   if (refs === null || refs.length === 0) return { ok: true, ids: null };
-  const machines = await accountMachines(q, accountId);
-  const ids: string[] = [];
-  for (const ref of refs) {
-    const lower = ref.toLowerCase();
-    const byId = machines.find((m) => m.id === ref);
-    const byName = machines.filter(
-      (m) => m.name?.toLowerCase() === lower || m.hostname.toLowerCase() === lower,
-    );
-    const hit = byId ?? (byName.length === 1 ? byName[0] : undefined);
-    if (hit === undefined) {
-      return badRequest(
-        'machines',
-        byName.length > 1
-          ? `more than one machine is called ${ref}: use its id`
-          : `unknown machine ${ref} (an id, name or hostname of one of your machines)`,
-      );
-    }
-    if (!ids.includes(hit.id)) ids.push(hit.id);
-  }
-  return { ok: true, ids };
+  const r = await resolveMachineRefs(q, accountId, refs);
+  if (!r.ok) return badRequest('machines', r.message);
+  return { ok: true, ids: r.machines.map((m) => m.id) };
 }
 
 /** Why the schedule's runs may never be claimed (it is saved anyway). */

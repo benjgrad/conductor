@@ -20,10 +20,12 @@ Connectors added on claude.ai also show up in Claude Desktop for the same Claude
 |---|---|
 | `list_tickets` | Your open tickets, newest first; filter by `needs_input`, column, kind, repo or status (`done`, `cancelled`, `all`) |
 | `search_tickets` | Find tickets of any status by a word in the title or body, or by the start of the id |
-| `get_ticket` | One ticket: who it's waiting on (`waiting_on`: you, the board, the agent, checks, a machine, nobody), a status report to read out, the open question, the transitions you can take, PR |
+| `get_ticket` | One ticket: who it's waiting on (`waiting_on`: you, the board, the agent, checks, a machine, nobody), a status report to read out, the open question, the transitions you can take, PR, the machines it may run on |
 | `get_ticket_artifacts` | What the agent wrote: its plan, each step's result, its recent output, the whole conversation (long text comes in pages), or the follow-up tickets it proposed |
-| `list_machines` | Your machines: online or not, running sessions, some of their repos |
-| `create_ticket` | Queue a new ticket (`repo` is `github.com/org/repo`, `kind` is `work` or `personal`) |
+| `list_machines` | Your machines: online or not, running sessions, some of their repos, and their repo rules |
+| `get_machine_repo_rules` | A machine's repo rules: the repos only it may take (`repo_exclusive`) and the only repos it may take (`repo_allow`) |
+| `set_machine_repo_rules` | Change a machine's repo rules, e.g. `repo_exclusive: ["github.com/me/3dprinting"]` so every ticket for that repo runs only on it (the same as the Machines drawer) |
+| `create_ticket` | Queue a new ticket (`repo` is `github.com/org/repo`, `kind` is `work` or `personal`); `machines` (names or ids) limits which machines may work on it |
 | `answer_input` | Answer an agent's question |
 | `take_transition` | Press one of the ticket's board buttons (send back, mark done…) |
 | `message_agent` | Send instructions or a correction to the agent while it works, or ask it for a report in its own words. If it's waiting on a question, answer that instead. With `interrupt`, it stops the command the agent is running and delivers the message right away |

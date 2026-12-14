@@ -513,8 +513,9 @@ describe('/mcp', () => {
     // decide_proposed_ticket, and R17 (Ben, 2026-11-11) to 24 KB for simulate_workflow, and
     // ADR-0047 to 25 KB for list_memories / delete_memory, ADR-0033's workflow-patch amendment
     // (Ben, 2026-12-01) to 26 KB for propose_change `patch` and get_workflow `full` (ADR-0048's
-    // pause_ticket / resume_ticket fit inside it).
-    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(26 * 1024);
+    // pause_ticket / resume_ticket fit inside it), and ticket ffc96327 (Ben, 2026-12-13) to 28 KB
+    // for get_machine_repo_rules / set_machine_repo_rules and create_ticket `machines`.
+    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(28 * 1024);
 
     const created = await call(a.access, 'create_ticket', {
       title: 'From MCP',

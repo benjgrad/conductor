@@ -98,6 +98,8 @@ import {
 
 export const API_PATHS = {
   board: '/api/board',
+  /** GET ?cursor=&limit= → BoardColumnPage: a terminal column's next page (`board-page.ts`); callers escape `id`. */
+  boardColumn: (id: string) => `/api/board/columns/${id}`,
   session: (id: string) => `/api/sessions/${id}`,
   sessionInput: (id: string) => `/api/sessions/${id}/input`,
   sessionApprove: (id: string) => `/api/sessions/${id}/approve`,
@@ -886,6 +888,16 @@ export const BoardColumnDtoSchema = z.object({
   title: z.string(),
   kind: BoardColumnKindSchema,
   cards: z.array(BoardCardSchema),
+  /**
+   * A paged (terminal) column only: every card in it at the snapshot; `cards` is its first page.
+   * Absent ≡ `cards` is the whole column (a column sent in full, or an older server).
+   */
+  total: z.number().int().nonnegative().optional(),
+  /**
+   * A paged column only: pass to GET /api/board/columns/:id for the next page; null = `cards` is
+   * the whole column. Absent ≡ not paged.
+   */
+  next_cursor: z.string().nullable().optional(),
 });
 export type BoardColumnDto = z.infer<typeof BoardColumnDtoSchema>;
 
@@ -894,7 +906,9 @@ export type BoardColumnDto = z.infer<typeof BoardColumnDtoSchema>;
  * version: Backlog (`id: 'backlog'`, 06 §Backlog) first, then Queued (`id: 'queued'`). Each column
  * is pre-sorted per 06 by its kind (backlog: priority then age; queued: priority then age; human: oldest open input_request first; event, agent, command, connector:
  * oldest ticket first, a stable order; terminal: most recent activity first; 06 §Queue order:
- * queued is hand order first, then priority then age).
+ * queued is hand order first, then priority then age; terminal ties by ticket id).
+ * A terminal column (Done) only grows, so it carries its first BOARD_TERMINAL_PAGE_SIZE cards with
+ * `total` and `next_cursor`; GET /api/board/columns/:id serves the rest (`board-page.ts`).
  * `last_event_id` is where the SSE board stream should resume.
  */
 export const BoardResponseSchema = z.object({

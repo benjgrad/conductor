@@ -1,5 +1,8 @@
 import {
   API_PATHS,
+  BOARD_COLUMN_PAGE_MAX,
+  BOARD_TERMINAL_PAGE_SIZE,
+  decodeBoardCursor,
   AdoptDefaultWorkflowRequestSchema,
   AnswerInputRequestSchema,
   ATTACHMENTS_ONLY_TEXT,
@@ -63,7 +66,7 @@ import {
 
 import { registerPermissionRoutes } from './permissions.js';
 import { registerPushRoutes } from './push.js';
-import { listWorkflows, loadBoard, loadWorkflowDetail } from './queries.js';
+import { listWorkflows, loadBoard, loadBoardColumnPage, loadWorkflowDetail } from './queries.js';
 import { registerRepoChecksRoutes } from './repo-checks.js';
 import { registerChangeProposalRoutes } from './change-proposals.js';
 import { registerInsightsRoutes } from './insights.js';
@@ -291,7 +294,38 @@ export const createApi = (({
 
   // ---------------------------------------------------------------- board
 
-  app.get(API_PATHS.board, (req) => loadBoard(db, req.auth!.scope.account_id));
+  // 11-web-ui §Board filters, sort and paging: Done (a terminal column) comes a page at a time.
+  app.get(API_PATHS.board, (req) =>
+    loadBoard(db, req.auth!.scope.account_id, { pageTerminal: true }),
+  );
+
+  app.get<IdParams & { Querystring: { cursor?: string; limit?: string } }>(
+    API_PATHS.boardColumn(':id'),
+    async (req, reply) => {
+      const { cursor: rawCursor, limit: rawLimit } = req.query;
+      const cursor =
+        rawCursor === undefined || rawCursor === '' ? null : decodeBoardCursor(rawCursor);
+      if (cursor === null && rawCursor !== undefined && rawCursor !== '') {
+        return sendError(reply, 400, 'bad_request', 'cursor is not a board cursor');
+      }
+      const n =
+        rawLimit === undefined || rawLimit === '' ? BOARD_TERMINAL_PAGE_SIZE : Number(rawLimit);
+      if (!Number.isInteger(n) || n < 1) {
+        return sendError(reply, 400, 'bad_request', 'limit must be a positive integer');
+      }
+      const page = await loadBoardColumnPage(
+        db,
+        req.auth!.scope.account_id,
+        req.params.id,
+        cursor,
+        Math.min(n, BOARD_COLUMN_PAGE_MAX),
+      );
+      if (page === null) {
+        return sendError(reply, 404, 'not_found', `no paged board column ${req.params.id}`);
+      }
+      return page;
+    },
+  );
 
   // ---------------------------------------------------------------- sessions
 

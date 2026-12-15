@@ -24,7 +24,12 @@ import {
   SetSkipPermissionsRequestSchema,
   effectiveSkipPermissions,
   ReorderQueueRequestSchema,
+  BOARD_COLUMN_PAGE_MAX,
+  BOARD_TERMINAL_PAGE_SIZE,
   compareQueued,
+  compareTerminal,
+  decodeBoardCursor,
+  pageOfColumn,
   isReorderable,
   type QueueOrderResponse,
   ticketEditable,
@@ -80,6 +85,7 @@ import {
   type AdminUserRow,
   type AuthMode,
   type BoardCard,
+  type BoardColumnPage,
   type BoardResponse,
   type BoardSseEvent,
   type BoardSseEventDraft,
@@ -192,6 +198,8 @@ export interface MockApiOptions {
    * bases are accepted (the app treats the feature as available, workflow/features.ts).
    */
   bases?: boolean;
+  /** The Done column's server page size (GET /api/board and its column pages). Default 50. */
+  terminalPageSize?: number;
 }
 
 /** ADR-0039: the mock base-refs scene's `bases` (the v7 draft's, shortened). */
@@ -1053,8 +1061,43 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
             columns.find((c) => c.id === card.column) ?? columns.find((c) => c.kind === 'queued')!
           ).cards.push(clone(withProposalCount(card)));
         }
-        // The client re-sorts; the server pre-sorts (06). Order here is insertion order.
-        return { columns, last_event_id: nextEventId - 1 };
+        // The client re-sorts; the server pre-sorts (06). Order here is insertion order, except a
+        // terminal column: it is paged like the server's (`board-page.ts`), so it is sorted.
+        return {
+          columns: columns.map((c) => {
+            if (c.kind !== 'terminal') return c;
+            const page = pageOfColumn(
+              c.cards.sort(compareTerminal),
+              null,
+              opts.terminalPageSize ?? BOARD_TERMINAL_PAGE_SIZE,
+            );
+            return { ...c, cards: page.cards, total: page.total, next_cursor: page.next_cursor };
+          }),
+          last_event_id: nextEventId - 1,
+        };
+      }),
+
+    getBoardColumnPage: (columnId, rawCursor, limit) =>
+      reply((): BoardColumnPage => {
+        const col = COLUMNS.find((c) => c.id === columnId);
+        if (!col || col.kind !== 'terminal') {
+          throw new ApiRequestError(404, 'not_found', `no paged board column ${columnId}`);
+        }
+        const cursor = decodeBoardCursor(rawCursor);
+        if (cursor === null) throw new ApiRequestError(400, 'bad_request', 'bad cursor');
+        const sorted = [...cards.values()]
+          .filter((c) => c.column === columnId)
+          .sort(compareTerminal)
+          .map((c) => clone(withProposalCount(c)));
+        const n = Math.min(
+          limit ?? opts.terminalPageSize ?? BOARD_TERMINAL_PAGE_SIZE,
+          BOARD_COLUMN_PAGE_MAX,
+        );
+        return {
+          column: columnId,
+          ...pageOfColumn(sorted, cursor, n),
+          last_event_id: nextEventId - 1,
+        };
       }),
 
     streamBoard(lastEventId, handlers) {

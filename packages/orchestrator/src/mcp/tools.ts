@@ -512,6 +512,7 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
     },
     async ({ needs_input, column, kind, repo, status, limit }) => {
       const [board, own] = await Promise.all([
+        // The whole board: unlike GET /api/board, Done is not paged here (status / column filters).
         loadBoard(db, accountId),
         db.query<{ id: string; status: TicketStatus }>(
           'SELECT id, status FROM ticket WHERE account_id = $1',

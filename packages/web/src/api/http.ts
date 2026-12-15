@@ -8,6 +8,7 @@ import {
   API_PATHS,
   ApiErrorSchema,
   BOARD_SSE_EVENT_TYPES,
+  BoardColumnPageSchema,
   BoardResponseSchema,
   BoardSseEventSchema,
   EnrollmentTokenCreatedSchema,
@@ -274,6 +275,16 @@ export function createHttpApi(opts: HttpApiOptions = {}): ApiClient {
 
   return {
     getBoard: () => request(BoardResponseSchema, 'GET', API_PATHS.board),
+
+    getBoardColumnPage: (columnId: string, cursor: string, limit?: number) => {
+      const q = new URLSearchParams({ cursor });
+      if (limit !== undefined) q.set('limit', String(limit));
+      return request(
+        BoardColumnPageSchema,
+        'GET',
+        `${API_PATHS.boardColumn(encodeURIComponent(columnId))}?${q.toString()}`,
+      );
+    },
 
     streamBoard(lastEventId: number, handlers: StreamHandlers<BoardSseEvent>): Unsubscribe {
       let cursor = lastEventId;

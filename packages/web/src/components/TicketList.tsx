@@ -139,7 +139,7 @@ function TicketGroup({
             {shut ? '▸' : '▾'}
           </span>
           <span className="ticket-group-title">{col.title}</span>{' '}
-          <span className="count">{col.cards.length}</span>
+          <span className="count">{col.total}</span>
           {permissions > 0 && <span className="count-waiting">+{permissions}</span>}
         </button>
       </h3>

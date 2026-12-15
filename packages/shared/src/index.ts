@@ -62,6 +62,7 @@ export * from './protocol/outcome.js';
 export * from './protocol/fixtures.js';
 export * from './machines/index.js';
 export * from './api/rest.js';
+export * from './api/board-page.js';
 export * from './api/proposals.js';
 export * from './api/pages.js';
 export * from './api/memories.js';

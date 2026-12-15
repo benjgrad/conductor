@@ -1,5 +1,10 @@
 import {
+  BOARD_TERMINAL_PAGE_SIZE,
   compareQueued,
+  compareTerminal,
+  pageOfColumn,
+  type BoardColumnPage,
+  type BoardCursor,
   QUEUED_COLUMN_ID,
   CONDUCTOR_WORKFLOW_ID,
   ticketBaseOf,
@@ -53,7 +58,6 @@ function sortColumn(kind: BoardColumnInfo['kind'], cards: BoardCard[]): BoardCar
   // Ticket age, oldest first; ticket_id breaks ties (the web client sorts the same way).
   const byCreated = (a: BoardCard, b: BoardCard) =>
     ms(a.created_at) - ms(b.created_at) || a.ticket_id.localeCompare(b.ticket_id);
-  const recentFirst = (a: BoardCard, b: BoardCard) => ms(b.updated_at) - ms(a.updated_at);
   switch (kind) {
     case 'backlog':
     // 06 §Backlog: no hand order (a move clears queue_position): priority, then age.
@@ -76,76 +80,129 @@ function sortColumn(kind: BoardColumnInfo['kind'], cards: BoardCard[]): BoardCar
     case 'event':
       return cards.sort(byCreated);
     case 'terminal':
-      return cards.sort(recentFirst);
+      // Most recent first, ticket id on a tie: the keyset order the column's pages are cut in.
+      return cards.sort(compareTerminal);
   }
 }
 
-/**
- * GET /api/board. One snapshot transaction, so `last_event_id` matches the cards exactly: board
- * rows are written in the same transaction as the state they describe and commit in id order,
- * so the snapshot contains precisely the board events ≤ last_event_id.
- */
-export function loadBoard(db: Db, accountId: string): Promise<BoardResponse> {
-  return withSnapshot(db, async (q) => {
-    // M2-T21: one account's board only (ADR-0012 §Tenancy).
-    const tickets = await q.query<TicketCardRow>(
-      TICKET_SELECT + 'WHERE t.account_id = $1 ORDER BY t.created_at',
-      [accountId],
-    );
-    const sessions = await q.query<SessionRow>(
-      'SELECT DISTINCT ON (ticket_id) * FROM session WHERE account_id = $1 ' +
-        'ORDER BY ticket_id, created_at DESC',
-      [accountId],
-    );
-    const inputs = await q.query<OpenInputRow>(
-      OPEN_INPUT_SELECT.replace('SELECT ', 'SELECT DISTINCT ON (ir.session_id) ') +
-        'WHERE ir.answer IS NULL AND ir.account_id = $1 ORDER BY ir.session_id, ir.created_at DESC',
-      [accountId],
-    );
-    const permissions = await readCardPermissions(q);
-    const lastEventId = await maxBoardEventId(q);
+interface BuiltBoard {
+  columns: { id: string; title: string; kind: BoardColumnInfo['kind']; cards: BoardCard[] }[];
+  lastEventId: number;
+}
 
-    const sessionByTicket = new Map(sessions.rows.map((s) => [s.ticket_id, s]));
-    const inputBySession = new Map(inputs.rows.map((i) => [i.session_id, i]));
-    const views = new CardViews(q, accountId);
-    const machineFields = new MachineCardFields(q);
-    await machineFields.preloadAlerts();
-    // Only a Needs input card shows a proposal count: preload the sessions that can be there.
-    await machineFields.preloadProposals(
-      sessions.rows.filter(
-        (s) => s.workflow_state === PROPOSALS_COLUMN || s.status === 'needs_input',
-      ),
+/**
+ * Every card of the account's board, in its column, sorted (06 §Kanban columns). One snapshot
+ * transaction, so `lastEventId` matches the cards exactly: board rows are written in the same
+ * transaction as the state they describe and commit in id order, so the snapshot contains
+ * precisely the board events ≤ last_event_id.
+ * TD-223: every ticket row is read and carded even when only a page of the terminal
+ * column is sent; placement (`placeCard`) is computed here, not in SQL.
+ */
+async function buildBoard(q: Queryable, accountId: string): Promise<BuiltBoard> {
+  // M2-T21: one account's board only (ADR-0012 §Tenancy).
+  const tickets = await q.query<TicketCardRow>(
+    TICKET_SELECT + 'WHERE t.account_id = $1 ORDER BY t.created_at',
+    [accountId],
+  );
+  const sessions = await q.query<SessionRow>(
+    'SELECT DISTINCT ON (ticket_id) * FROM session WHERE account_id = $1 ' +
+      'ORDER BY ticket_id, created_at DESC',
+    [accountId],
+  );
+  const inputs = await q.query<OpenInputRow>(
+    OPEN_INPUT_SELECT.replace('SELECT ', 'SELECT DISTINCT ON (ir.session_id) ') +
+      'WHERE ir.answer IS NULL AND ir.account_id = $1 ORDER BY ir.session_id, ir.created_at DESC',
+    [accountId],
+  );
+  const permissions = await readCardPermissions(q);
+  const lastEventId = await maxBoardEventId(q);
+
+  const sessionByTicket = new Map(sessions.rows.map((s) => [s.ticket_id, s]));
+  const inputBySession = new Map(inputs.rows.map((i) => [i.session_id, i]));
+  const views = new CardViews(q, accountId);
+  const machineFields = new MachineCardFields(q);
+  await machineFields.preloadAlerts();
+  // Only a Needs input card shows a proposal count: preload the sessions that can be there.
+  await machineFields.preloadProposals(
+    sessions.rows.filter(
+      (s) => s.workflow_state === PROPOSALS_COLUMN || s.status === 'needs_input',
+    ),
+  );
+  const layout = await views.boardColumns();
+  const cards = new Map<string, BoardCard[]>(layout.map((c) => [c.id, []]));
+  for (const ticket of tickets.rows) {
+    const session = sessionByTicket.get(ticket.id) ?? null;
+    const view = await views.view(
+      session?.workflow_id ?? ticket.workflow_id,
+      session?.workflow_version ?? ticket.workflow_version,
     );
-    const layout = await views.boardColumns();
-    const cards = new Map<string, BoardCard[]>(layout.map((c) => [c.id, []]));
-    for (const ticket of tickets.rows) {
-      const session = sessionByTicket.get(ticket.id) ?? null;
-      const view = await views.view(
-        session?.workflow_id ?? ticket.workflow_id,
-        session?.workflow_version ?? ticket.workflow_version,
-      );
-      const card = await machineFields.apply(
-        withPermission(
-          toBoardCard(
-            ticket,
-            session,
-            session ? (inputBySession.get(session.id) ?? null) : null,
-            view,
-          ),
-          session ? (permissions.get(session.id) ?? null) : null,
+    const card = await machineFields.apply(
+      withPermission(
+        toBoardCard(
+          ticket,
+          session,
+          session ? (inputBySession.get(session.id) ?? null) : null,
+          view,
         ),
-        ticket,
-      );
-      // placeCard only returns ids of `layout`; anything else would be a bug, shown in Queued.
-      (cards.get(card.column) ?? cards.get(QUEUED_COLUMN_ID)!).push(card);
-    }
-    const columns = layout.map((c) => ({
-      id: c.id,
-      title: c.title,
-      kind: c.kind,
-      cards: sortColumn(c.kind, cards.get(c.id)!),
-    }));
-    return { columns, last_event_id: lastEventId };
+        session ? (permissions.get(session.id) ?? null) : null,
+      ),
+      ticket,
+    );
+    // placeCard only returns ids of `layout`; anything else would be a bug, shown in Queued.
+    (cards.get(card.column) ?? cards.get(QUEUED_COLUMN_ID)!).push(card);
+  }
+  const columns = layout.map((c) => ({
+    id: c.id,
+    title: c.title,
+    kind: c.kind,
+    cards: sortColumn(c.kind, cards.get(c.id)!),
+  }));
+  return { columns, lastEventId };
+}
+
+/**
+ * GET /api/board (`pageTerminal`) and the MCP tools (the whole board). With `pageTerminal`, each
+ * terminal column (Done only grows: 11-web-ui §Board filters, sort and paging) carries its first
+ * BOARD_TERMINAL_PAGE_SIZE cards with `total` and `next_cursor`; every other column is whole.
+ */
+export function loadBoard(
+  db: Db,
+  accountId: string,
+  opts: { pageTerminal?: boolean } = {},
+): Promise<BoardResponse> {
+  return withSnapshot(db, async (q) => {
+    const { columns, lastEventId } = await buildBoard(q, accountId);
+    return {
+      columns: columns.map((c) => {
+        if (!opts.pageTerminal || c.kind !== 'terminal') return c;
+        const page = pageOfColumn(c.cards, null, BOARD_TERMINAL_PAGE_SIZE);
+        return { ...c, cards: page.cards, total: page.total, next_cursor: page.next_cursor };
+      }),
+      last_event_id: lastEventId,
+    };
+  });
+}
+
+/**
+ * GET /api/board/columns/:id: the page of a terminal column after `cursor` (null = the first).
+ * null = no such column on the board, or one that isn't paged.
+ */
+export function loadBoardColumnPage(
+  db: Db,
+  accountId: string,
+  columnId: string,
+  cursor: BoardCursor | null,
+  limit: number,
+): Promise<BoardColumnPage | null> {
+  return withSnapshot(db, async (q) => {
+    const { columns, lastEventId } = await buildBoard(q, accountId);
+    const col = columns.find((c) => c.id === columnId);
+    if (!col || col.kind !== 'terminal') return null;
+    return {
+      column: col.id,
+      ...pageOfColumn(col.cards, cursor, limit),
+      last_event_id: lastEventId,
+    };
   });
 }
 

@@ -55,6 +55,16 @@ describe('useOpenFromNotification', () => {
     expect(window.location.hash).toBe('#/');
   });
 
+  it('a ticket not on the loaded board (an old Done one) goes to onNotOnBoard', () => {
+    window.history.replaceState(null, '', '/#/?ticket=old-done');
+    const onSelect = vi.fn();
+    const onNotOnBoard = vi.fn();
+    renderHook(() => useOpenFromNotification(loaded([CARD]), onSelect, undefined, onNotOnBoard));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onNotOnBoard).toHaveBeenCalledWith('old-done');
+    expect(window.location.hash).toBe('#/');
+  });
+
   it('UXR-83: a card with no session yet (a queued run) goes to onSelectTicket', () => {
     const queued = { ...CARD, session_id: null };
     window.history.replaceState(null, '', `/#/?ticket=${queued.ticket_id}`);

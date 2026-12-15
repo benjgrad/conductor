@@ -1,4 +1,5 @@
 import {
+  BoardColumnPageSchema,
   ScheduleDtoSchema,
   ScheduleListResponseSchema,
   BoardResponseSchema,
@@ -573,6 +574,30 @@ describe('mock searchTickets (UXR-85)', () => {
     expect([...first.tickets, ...rest.tickets].map((t) => t.id)).toEqual(
       all.total <= 20 ? all.tickets.map((t) => t.id) : expect.any(Array),
     );
+  });
+});
+
+describe('mock board paging (Done a page at a time)', () => {
+  it('sends the first Done page with its total, then the rest by cursor', async () => {
+    const whole = await createMockApi({ now }).getBoard();
+    const all = whole.columns.find((c) => c.kind === 'terminal')!;
+    expect(all.cards.length).toBeGreaterThan(1);
+    expect(all).toMatchObject({ total: all.cards.length, next_cursor: null });
+
+    const api = createMockApi({ now, terminalPageSize: 1 });
+    const first = (await api.getBoard()).columns.find((c) => c.kind === 'terminal')!;
+    expect(first.cards).toHaveLength(1);
+    expect(first.total).toBe(all.cards.length);
+    const seen = first.cards.map((c) => c.ticket_id);
+    let cursor = first.next_cursor ?? null;
+    while (cursor !== null) {
+      const page = BoardColumnPageSchema.parse(await api.getBoardColumnPage(first.id, cursor));
+      seen.push(...page.cards.map((c) => c.ticket_id));
+      cursor = page.next_cursor;
+    }
+    expect(seen).toEqual(all.cards.map((c) => c.ticket_id));
+    await expect(api.getBoardColumnPage('queued', 'x')).rejects.toMatchObject({ status: 404 });
+    await expect(api.getBoardColumnPage(first.id, 'x')).rejects.toMatchObject({ status: 400 });
   });
 });
 

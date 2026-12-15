@@ -248,7 +248,7 @@ function LogoMark() {
 }
 
 function Shell({ api, me, onSignedOut, compact, mobile }: ShellProps) {
-  const { board, error } = useBoard(api);
+  const { board, error, loadMore, loading } = useBoard(api);
   const [selected, setSelectedSession] = useState<string | null>(null);
   // A card with no session (Queued) opens by its ticket; at most one of the two is set.
   const [selectedTicket, setSelectedTicket] = useState<string | null>(null);
@@ -284,13 +284,21 @@ function Shell({ api, me, onSignedOut, compact, mobile }: ShellProps) {
   };
   // UXR-84: an example ticket on the Insights page opens on the board.
   const openTicket = (ticketId: string) => {
-    const card = [...board.cards.values()].find((c) => c.ticket_id === ticketId);
+    const card = board.cards.get(ticketId);
     navigate({ view: 'board' });
     if (card?.session_id) setSelected(card.session_id);
     else if (card) selectTicket(ticketId);
+    // Not on the board: an old Done ticket outside the loaded pages. Its latest session opens it.
+    else openUnloaded(ticketId);
   };
-  const ticketTitle = (ticketId: string) =>
-    [...board.cards.values()].find((c) => c.ticket_id === ticketId)?.title ?? null;
+  const openUnloaded = (ticketId: string) => {
+    api.getTicket(ticketId).then(
+      (t) => (t.session_id !== null ? setSelected(t.session_id) : selectTicket(ticketId)),
+      // Gone or not the account's: nothing to open (as before paging).
+      () => undefined,
+    );
+  };
+  const ticketTitle = (ticketId: string) => board.cards.get(ticketId)?.title ?? null;
   // UXR-85: a search result or an Archive row opens its panel over the board (or the Archive).
   const openResult = (t: TicketSearchResult) => {
     if (route.view !== 'board' && route.view !== 'archive') {
@@ -305,10 +313,18 @@ function Shell({ api, me, onSignedOut, compact, mobile }: ShellProps) {
   useTransitionNotifications(board, openSession);
   // UX-16: a push notification's tap opens its ticket (#/?ticket=…).
   // UXR-83: a queued ticket (a schedule's fresh run) has no session yet: open it by its ticket.
-  useOpenFromNotification(board, openSession, (ticketId) => {
-    navigate({ view: 'board' });
-    selectTicket(ticketId);
-  });
+  useOpenFromNotification(
+    board,
+    openSession,
+    (ticketId) => {
+      navigate({ view: 'board' });
+      selectTicket(ticketId);
+    },
+    (ticketId) => {
+      navigate({ view: 'board' });
+      openUnloaded(ticketId);
+    },
+  );
   // UX-8 FR-1: the account's machine count, asked once per load. With none (and the guide not
   // dismissed this visit), the board area shows the setup guide. Not re-polled, so the guide stays
   // while the new machine connects in its step 3.
@@ -603,6 +619,8 @@ function Shell({ api, me, onSignedOut, compact, mobile }: ShellProps) {
                 selectedTicketId={selectedTicket}
                 onSelectTicket={selectTicket}
                 api={api}
+                loadMore={loadMore}
+                loading={loading}
                 narrow={wide && panelOpen}
                 hidden={focused}
               />

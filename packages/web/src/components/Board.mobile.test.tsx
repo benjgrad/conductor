@@ -143,8 +143,22 @@ describe('phone board: permission prompts wait on you (UXR-32)', () => {
 
   it('defaultColumn: Needs input when it has cards or a permission waits', () => {
     const cols = [
-      { id: 'queued', title: 'Queued', kind: 'queued' as const, cards: [card(1, 'queued')] },
-      { id: 'needs_input', title: 'Needs input', kind: 'human' as const, cards: [] },
+      {
+        id: 'queued',
+        title: 'Queued',
+        kind: 'queued' as const,
+        cards: [card(1, 'queued')],
+        total: 1,
+        more: false,
+      },
+      {
+        id: 'needs_input',
+        title: 'Needs input',
+        kind: 'human' as const,
+        cards: [],
+        total: 0,
+        more: false,
+      },
     ];
     expect(defaultColumn(cols)?.id).toBe('queued');
     expect(defaultColumn(cols, 1)?.id).toBe('needs_input');

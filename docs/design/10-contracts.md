@@ -125,6 +125,17 @@ Every `BoardSseEvent` is backed by **exactly one** `event` row: `type` = the SSE
 
 The client keeps one card per `ticket_id`; `card.upserted` replaces it wholesale. New cards appear only via `card.upserted`, so `card.moved.from` is never null.
 
+### Board paging (terminal columns)
+
+A terminal column (Done: finished, cancelled, failed and lost tickets) only grows, so `GET /api/board` sends it a page at a time (`shared/src/api/board-page.ts`, `orchestrator/src/api/queries.ts`); every other column is sent whole. The MCP tools (`list_tickets`, `wait_for_updates`) call `loadBoard` without paging and see every card.
+
+- **Order.** `compareTerminal`: `updated_at` descending, then `ticket_id` ascending on a tie (server `sortColumn` and the web's `byRecent` alike).
+- **`GET /api/board`.** A terminal column's `cards` are its first `BOARD_TERMINAL_PAGE_SIZE` (50), with `total` (every card in it at the snapshot) and `next_cursor` (null = that is all of it). A column without `next_cursor` is whole (absent on other columns and on older servers).
+- **`GET /api/board/columns/:id?cursor=&limit=`** → `BoardColumnPage {column, cards, next_cursor, total, remaining, last_event_id}`: the cards after `cursor` in one snapshot, `limit` default 50, at most `BOARD_COLUMN_PAGE_MAX` (200). `remaining` = cards after this page. 400 `bad_request` for a cursor that doesn't decode or a non-positive `limit`; 404 `not_found` for a column that isn't on the account's board or isn't terminal. Same auth and account scope as `/api/board`.
+- **Cursor.** Opaque to clients; it is the last card's key `<updated_at ISO>~<ticket_id>` (keyset), so cards that change or finish after a page was read sort above the cursor and never shift the pages after it.
+- **Client merge** (`web/src/board/board.ts`). `BoardState.paging` keeps per paged column `{cursor, remaining, asOf}`. A page's cards are added only when their ticket isn't in the map already (the stream keeps those current). The column count is loaded cards + `remaining`. A stream event about a ticket **not** in the map, newer than `asOf`, is an unloaded card leaving the unloaded part: `card.upserted` into a paged column, or `card.moved` out of one, lowers `remaining` by one. New tickets start in Backlog or Queued, never in a paged column, and a ticket moving into Done from another column is already loaded, so it just moves to the top.
+- **TD-223.** The server still reads and cards every ticket to cut the page: placement (`placeCard`) runs in JS, not SQL.
+
 ## Claim
 
 T11, one transaction ([04](04-scheduler.md#2--claim-query-ticket-side)). The partial unique index `session_one_live_per_ticket` ([02](02-data-model.md#session)) enforces step 2's "never a second session":

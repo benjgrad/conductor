@@ -18,32 +18,37 @@ export function ticketFromUrl(url: string): string | null {
 
 /**
  * Select the session of the ticket a notification (or a `#/?ticket=` link) points at, when its
- * card arrives; a card with no session yet goes to `onSelectTicket`, when given.
+ * card arrives; a card with no session yet goes to `onSelectTicket`, when given. A ticket not on
+ * the loaded board (an old Done ticket outside the loaded pages) goes to `onNotOnBoard`, when given.
  */
 export function useOpenFromNotification(
   board: BoardState,
   onSelect: (sessionId: string) => void,
   onSelectTicket?: (ticketId: string) => void,
+  onNotOnBoard?: (ticketId: string) => void,
 ): void {
   // Refs, not state: the ticket waits for the board, and opening it only calls onSelect.
   const pending = useRef<string | null>(null);
   const boardRef = useRef(board);
   const onSelectRef = useRef(onSelect);
   const onSelectTicketRef = useRef(onSelectTicket);
+  const onNotOnBoardRef = useRef(onNotOnBoard);
   useEffect(() => {
     onSelectRef.current = onSelect;
     onSelectTicketRef.current = onSelectTicket;
+    onNotOnBoardRef.current = onNotOnBoard;
   });
 
-  /** Open the pending ticket once the board has loaded; a ticket not on it is dropped. */
+  /** Open the pending ticket once the board has loaded (one not on it: `onNotOnBoard`). */
   const tryOpen = useCallback(() => {
     const ticket = pending.current;
     const current = boardRef.current;
     if (ticket === null || current === EMPTY_BOARD) return;
     pending.current = null;
-    const card = [...current.cards.values()].find((c) => c.ticket_id === ticket);
+    const card = current.cards.get(ticket);
     if (card?.session_id) onSelectRef.current(card.session_id);
     else if (card) onSelectTicketRef.current?.(card.ticket_id);
+    else onNotOnBoardRef.current?.(ticket);
     if (ticketFromUrl(window.location.href)) window.history.replaceState(null, '', '#/');
   }, []);
 

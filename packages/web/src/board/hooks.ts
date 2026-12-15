@@ -2,22 +2,54 @@ import type { OutputChunk, SessionDetail, TranscriptResponse } from '@conductor/
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ApiRequestError, errorMessage, type ApiClient } from '../api/client.js';
 import { initialPrompt } from '../brief/prompt.js';
-import { applyBoardEvent, boardFromResponse, EMPTY_BOARD, type BoardState } from './board.js';
+import {
+  applyBoardEvent,
+  applyColumnPage,
+  boardFromResponse,
+  EMPTY_BOARD,
+  type BoardState,
+} from './board.js';
 
 type BoardAction =
   | { type: 'loaded'; state: BoardState }
-  | { type: 'event'; event: Parameters<typeof applyBoardEvent>[1] };
+  | { type: 'event'; event: Parameters<typeof applyBoardEvent>[1] }
+  | { type: 'page'; page: Parameters<typeof applyColumnPage>[1] };
 
 function boardReducer(state: BoardState, action: BoardAction): BoardState {
-  return action.type === 'loaded' ? action.state : applyBoardEvent(state, action.event);
+  switch (action.type) {
+    case 'loaded':
+      return action.state;
+    case 'event':
+      return applyBoardEvent(state, action.event);
+    case 'page':
+      return applyColumnPage(state, action.page);
+  }
 }
 
-/** GET /api/board, then the board stream from its last_event_id. */
-export function useBoard(api: ApiClient): { board: BoardState; error: string | null } {
+export interface BoardView {
+  board: BoardState;
+  error: string | null;
+  /**
+   * 11-web-ui §Board filters, sort and paging: fetch a paged column's next page (a no-op while one
+   * is on its way, or when the column has nothing more). Rejects with the request's error.
+   */
+  loadMore: (columnId: string) => Promise<void>;
+  /** The paged columns with a page on its way. */
+  loading: ReadonlySet<string>;
+}
+
+/** GET /api/board, then the board stream from its last_event_id; paged columns on demand. */
+export function useBoard(api: ApiClient): BoardView {
   const [board, dispatch] = useReducer(boardReducer, EMPTY_BOARD);
   const [error, setError] = useState<string | null>(null);
   // Stream trouble is transient: the client reconnects and onOpen clears it.
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [loading, setLoading] = useState<ReadonlySet<string>>(new Set());
+  const boardRef = useRef(board);
+  const inFlight = useRef(new Set<string>());
+  useEffect(() => {
+    boardRef.current = board;
+  }, [board]);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -42,7 +74,24 @@ export function useBoard(api: ApiClient): { board: BoardState; error: string | n
     };
   }, [api]);
 
-  return { board, error: error ?? streamError };
+  const loadMore = useCallback(
+    async (columnId: string) => {
+      const cursor = boardRef.current.paging?.get(columnId)?.cursor ?? null;
+      if (cursor === null || inFlight.current.has(columnId)) return;
+      inFlight.current.add(columnId);
+      setLoading(new Set(inFlight.current));
+      try {
+        const page = await api.getBoardColumnPage(columnId, cursor);
+        dispatch({ type: 'page', page });
+      } finally {
+        inFlight.current.delete(columnId);
+        setLoading(new Set(inFlight.current));
+      }
+    },
+    [api],
+  );
+
+  return { board, error: error ?? streamError, loadMore, loading };
 }
 
 /** ADR-0008: where the Messages history came from when the live ring had nothing. */

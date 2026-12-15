@@ -21,6 +21,7 @@ import type { ApiClient } from '../api/client.js';
 import {
   boardColumns,
   EMPTY_BOARD,
+  unloadedCount,
   type BoardColumnView,
   type BoardState,
 } from '../board/board.js';
@@ -99,6 +100,13 @@ interface BoardProps {
   narrow?: boolean;
   /** UXR-37: focus mode shows a ticket list instead; the board stays mounted (its layout state). */
   hidden?: boolean;
+  /**
+   * 11-web-ui §Board filters, sort and paging: fetch a paged column's next page (`useBoard`).
+   * Without it a paged column shows only what it has.
+   */
+  loadMore?: (columnId: string) => Promise<void>;
+  /** The paged columns with a page on its way. */
+  loading?: ReadonlySet<string>;
 }
 
 /** UX-9: a collapsed column's grid track, the width of its strip. */
@@ -117,6 +125,8 @@ export function Board({
   workflow = DEFAULT_BOARD_WORKFLOW,
   narrow = false,
   hidden = false,
+  loadMore,
+  loading = NO_LOADING,
 }: BoardProps) {
   // NFR-2 (UX-9): stable columns and agent states, so toggling one column skips the others.
   const columns = useMemo(() => boardColumns(board), [board]);
@@ -163,7 +173,8 @@ export function Board({
     () => [...new Set([...board.cards.values()].map((c) => c.priority))].sort((a, b) => a - b),
     [board.cards],
   );
-  const total = board.cards.size;
+  // A paged column's cards still on the server count in the total; a filter sees loaded cards.
+  const total = board.cards.size + unloadedCount(board);
   const shown = useMemo(
     () =>
       isFiltering(filter)
@@ -260,6 +271,8 @@ export function Board({
               filter={filter}
               sort={sort}
               {...(api ? { api } : {})}
+              {...(loadMore ? { loadMore } : {})}
+              loadingMore={loading.has(active.id)}
             />
           </>
         )}
@@ -307,6 +320,8 @@ export function Board({
               filter={filter}
               sort={sort}
               {...(api ? { api } : {})}
+              {...(loadMore ? { loadMore } : {})}
+              loadingMore={loading.has(col.id)}
             />
           );
         })}
@@ -316,10 +331,11 @@ export function Board({
 }
 
 const NO_CARDS: readonly BoardCard[] = [];
+const NO_LOADING: ReadonlySet<string> = new Set();
 
 /** FR-4 / UXR-32: what a column's attention compares: Needs input also counts permission cards. */
 function columnCount(col: BoardColumnView, permissions: number): number {
-  return col.cards.length + (col.id === 'needs_input' ? permissions : 0);
+  return col.total + (col.id === 'needs_input' ? permissions : 0);
 }
 
 /**
@@ -375,11 +391,11 @@ function ColumnSwitcher({
           onClick={() => onPick(col.id)}
           {...(col.id === 'needs_input' && permissions > 0
             ? {
-                'aria-label': `${col.title}: ${col.cards.length}, ${waitingForPermissionText(permissions)}`,
+                'aria-label': `${col.title}: ${col.total}, ${waitingForPermissionText(permissions)}`,
               }
             : {})}
         >
-          {col.title} <span className="count">{col.cards.length}</span>
+          {col.title} <span className="count">{col.total}</span>
           {col.id === 'needs_input' && permissions > 0 && (
             <span className="count-waiting">+{permissions}</span>
           )}
@@ -462,6 +478,10 @@ interface ColumnProps {
   filter: BoardFilter;
   sort: BoardSort;
   api?: ApiClient;
+  /** A paged column: fetch its next page (11-web-ui §Board filters, sort and paging). */
+  loadMore?: (columnId: string) => Promise<void>;
+  /** Its next page is on its way. */
+  loadingMore?: boolean;
 }
 
 /**
@@ -485,6 +505,8 @@ const Column = memo(function Column({
   filter,
   sort,
   api,
+  loadMore,
+  loadingMore = false,
 }: ColumnProps) {
   const bodyId = `board-column-${col.id}`;
   const waiting = permissionCards.length;
@@ -506,6 +528,21 @@ const Column = memo(function Column({
   }
   const cards = visible.slice(0, limit);
   const rest = visible.length - cards.length;
+  // A paged column (Done): what is still on the server. Show more reveals the loaded cards first,
+  // then fetches the next page when they run out.
+  const more = col.more && loadMore !== undefined;
+  const unloaded = col.total - col.cards.length;
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const showMore = () => {
+    const next = limit + BOARD_PAGE_SIZE;
+    setLimit(next);
+    setMoreError(null);
+    if (more && visible.length < next) {
+      loadMore(col.id).catch((err: unknown) =>
+        setMoreError(`Couldn’t load more: ${err instanceof Error ? err.message : String(err)}`),
+      );
+    }
+  };
   // The Queued column has cards that could be reordered, were the view not filtered or sorted.
   const reorderBlocked =
     col.kind === 'queued' && viewChanged && api !== undefined && col.cards.some(isReorderable);
@@ -531,14 +568,14 @@ const Column = memo(function Column({
           {filtering ? (
             <span className="count">
               <span aria-hidden="true">
-                {visible.length}/{col.cards.length}
+                {visible.length}/{col.total}
               </span>
               <span className="visually-hidden">
-                {visible.length} of {col.cards.length} shown
+                {visible.length} of {col.total} shown
               </span>
             </span>
           ) : (
-            <span className="count">{col.cards.length}</span>
+            <span className="count">{col.total}</span>
           )}
           {collapsed && waiting > 0 && (
             <span className="count-waiting" title={waitingForPermissionText(waiting)}>
@@ -564,7 +601,7 @@ const Column = memo(function Column({
         </button>
       )}
       {/* UXR-54: an empty column says what it is for, instead of a tall blank box. */}
-      {!collapsed && col.cards.length === 0 && waiting === 0 && (
+      {!collapsed && col.total === 0 && waiting === 0 && (
         <p className="column-empty">{columnPurpose(col)}</p>
       )}
       {!collapsed && col.cards.length > 0 && visible.length === 0 && (
@@ -628,14 +665,19 @@ const Column = memo(function Column({
             </li>
           ))}
       </ul>
-      {!collapsed && rest > 0 && (
-        <button
-          type="button"
-          className="column-more"
-          onClick={() => setLimit((n) => n + BOARD_PAGE_SIZE)}
-        >
-          Show {Math.min(BOARD_PAGE_SIZE, rest)} more ({rest} left)
+      {!collapsed && (rest > 0 || more) && (
+        <button type="button" className="column-more" disabled={loadingMore} onClick={showMore}>
+          {loadingMore
+            ? 'Loading…'
+            : `Show ${Math.min(BOARD_PAGE_SIZE, rest + (more ? unloaded : 0))} more (${
+                rest + (more ? unloaded : 0)
+              } left)`}
         </button>
+      )}
+      {!collapsed && moreError && (
+        <p role="alert" className="error">
+          {moreError}
+        </p>
       )}
     </section>
   );

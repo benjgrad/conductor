@@ -13,6 +13,7 @@ import { ApiRequestError, type ApiClient, type StreamHandlers } from '../api/cli
 /** The ApiClient calls whose 401 means "the session is gone". */
 const GUARDED = [
   'getBoard',
+  'getBoardColumnPage',
   'getSession',
   'answer',
   'createTicket',

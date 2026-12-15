@@ -704,3 +704,34 @@ describe('createHttpApi searchTickets (UXR-85)', () => {
     ]);
   });
 });
+
+describe('createHttpApi getBoardColumnPage (board paging)', () => {
+  it('asks for the page after the cursor, the column id escaped, parsed by contract', async () => {
+    const page = {
+      column: 'done',
+      cards: [],
+      next_cursor: null,
+      total: 3,
+      remaining: 0,
+      last_event_id: 9,
+    };
+    const { calls, fetch } = recordingFetch(() => json(200, page));
+    const api = createHttpApi({ baseUrl: 'http://orch:7400/', fetch });
+    const cursor = '2026-12-01T10:00:00.000Z~00000000-0000-4000-8000-000000000001';
+
+    expect(await api.getBoardColumnPage('done', cursor)).toEqual(page);
+    await api.getBoardColumnPage('a/b', cursor, 10);
+
+    expect(calls.map((c) => c.url)).toEqual([
+      `http://orch:7400/api/board/columns/done?${new URLSearchParams({ cursor }).toString()}`,
+      `http://orch:7400/api/board/columns/a%2Fb?${new URLSearchParams({ cursor }).toString()}&limit=10`,
+    ]);
+  });
+
+  it('rejects a page that breaks the contract', async () => {
+    const { fetch } = recordingFetch(() => json(200, { column: 'done', cards: [] }));
+    await expect(createHttpApi({ fetch }).getBoardColumnPage('done', 'c')).rejects.toThrow(
+      /API contract/,
+    );
+  });
+});

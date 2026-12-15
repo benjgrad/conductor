@@ -9,6 +9,7 @@ import type {
   AnswerInputRequest,
   ApiErrorCode,
   ApproveSessionRequest,
+  BoardColumnPage,
   BoardResponse,
   BoardSseEvent,
   CancelTicketRequest,
@@ -120,6 +121,11 @@ export interface CancelSessionRequest {
 export interface ApiClient {
   /** GET /api/board: pre-sorted columns plus the event id to resume the stream from. */
   getBoard(): Promise<BoardResponse>;
+  /**
+   * GET /api/board/columns/:id?cursor=&limit=: a paged (terminal) column's cards after `cursor`
+   * (the column's `next_cursor`), 11-web-ui §Board filters, sort and paging.
+   */
+  getBoardColumnPage(columnId: string, cursor: string, limit?: number): Promise<BoardColumnPage>;
   /**
    * GET /api/stream/board with Last-Event-ID = `lastEventId`: every board event with a larger id
    * (replayed first), then live ones, in id order.

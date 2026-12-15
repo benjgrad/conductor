@@ -229,6 +229,14 @@ function ScheduleRow({ row, note, onEdit, onToggle, onRun, onDismiss }: Schedule
           <div className="sc-sub">
             <span className="sc-repo">{row.repo}</span>{' '}
             <span className={`tag tag-kind tag-${row.kind}`}>{TICKET_KIND_LABELS[row.kind]}</span>
+            {row.model !== null && (
+              <>
+                {' '}
+                <span className="tag sc-model-tag" title="Runs on this model">
+                  {row.model}
+                </span>
+              </>
+            )}
           </div>
           {row.warnings?.map((w) => (
             <p key={w} className="sc-warning muted">

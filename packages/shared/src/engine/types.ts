@@ -47,6 +47,11 @@ export const SnapshotTicketSchema = z.object({
   kind: TicketKindSchema.nullable().optional(),
   /** ADR-0037 §4 (C2): `ticket.size`; the planning prompt reads it. Absent ≡ null. */
   size: TicketSizeSchema.nullable().optional(),
+  /**
+   * ADR-0032 amendment: `ticket.model` (a schedule's). When set, the ticket's agent states start on
+   * it instead of the state's own `model`; reviewer, QA and triage starts keep theirs. Absent ≡ null.
+   */
+  model: z.string().nullable().optional(),
 });
 
 /**

@@ -90,6 +90,7 @@ export async function simulateRecordedTicket(
       external_ref: ticket.external_ref,
       kind: ticket.kind,
       size: ticket.size ?? null,
+      model: ticket.model ?? null,
     },
     sessions,
     repoChecks: repoChecks.checks,

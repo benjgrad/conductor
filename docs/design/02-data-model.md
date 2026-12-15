@@ -150,6 +150,7 @@ The migration's down drops these four tables and the new `machine` / `machine_re
 | account_id | uuid fk account | M2-T03 (see Tenancy above) |
 | schedule_id | uuid fk ticket_schedule null | [ADR-0032](../adr/0032-recurring-tickets.md): the schedule whose run created the ticket; `ON DELETE SET NULL` (deleting a schedule keeps its tickets). NULL = not from a schedule. Migration `1762400000000_ticket-schedules` |
 | scheduled_for | timestamptz null | ADR-0032: the run time it was created for (a manual run: now, to the second). `(schedule_id, scheduled_for)` is unique where `schedule_id IS NOT NULL` (`ticket_schedule_run_key`): a run's idempotency key, so a retried or concurrent sweep never inserts a second ticket |
+| model | text null | ADR-0032 amendment (migration `1764800000000`): the Claude model the ticket's agent states start on, copied from its schedule's `model` when the run is created (so a resumed or answered session keeps it). Overrides the state's own `model`; reviewer, QA and triage starts keep theirs. NULL = the state's model, else the machine's default. 1–100 chars (CHECK) |
 | agent_id | uuid fk agent null | UX-13a: the teammate working the ticket ([agent](#agent)). Set by the claim that starts work and never cleared, so retries, requeues and reopens keep the same agent. NULL = not assigned yet (queued, or a ticket from before UX-13a; existing rows keep NULL). Indexed `ticket_agent_id_idx` (`WHERE agent_id IS NOT NULL`) |
 | created_at, updated_at | timestamptz | the claim orders by `created_at` |
 
@@ -433,6 +434,7 @@ The migration's down drops the table.
 | priority | int | default 3; 0–4, as `ticket.priority` ([ADR-0036](../adr/0036-ticket-priority-p-scale.md)) |
 | required_tags | text[] | default `{}`; copied to each ticket |
 | machine_ids | text[] null | copied to each ticket's `repo_allow_machines` (the claim's hard allow-list); null = any machine. Given as ids or names, stored as ids |
+| model | text null | ADR-0032 amendment (migration `1764800000000`): copied to each run's `ticket.model`, the model its agent starts on (e.g. `haiku` for a short sweep). null = the default. Trimmed, 1–100 chars |
 | next_run_at | timestamptz null | when the sweep fires it next; null while disabled (or a cron that never runs again). Partial index `ticket_schedule_due_idx (next_run_at) WHERE enabled` |
 | last_run_at | timestamptz null | when the last ticket was created |
 | last_ticket_id | uuid fk ticket null | the last run's ticket (`ON DELETE SET NULL`); a due run is skipped while it is `backlog` / `ready` / `claimed` / `in_progress` |

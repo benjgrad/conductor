@@ -3,7 +3,7 @@ import { SessionStatusSchema } from '../domain.js';
 import { BOARD_CARD_FIXTURE, BOARD_SSE_FIXTURES, OUTPUT_CHUNK_FIXTURE } from './fixtures.js';
 import { CONDUCTOR_V1_DEF, boardColumns } from '../workflow/conductor.js';
 import { BoardCardSchema, CreateTicketRequestSchema, UpdateTicketRequestSchema } from './rest.js';
-import { CreateScheduleRequestSchema } from './schedules.js';
+import { CreateScheduleRequestSchema, UpdateScheduleRequestSchema } from './schedules.js';
 import {
   BOARD_SSE_EVENT_TYPES,
   boardSseEventFromRow,
@@ -167,6 +167,20 @@ describe('REST DTO defaults', () => {
       expect(UpdateTicketRequestSchema.safeParse({ ...patch, priority }).success).toBe(false);
       expect(CreateScheduleRequestSchema.safeParse({ ...schedule, priority }).success).toBe(false);
     }
+  });
+
+  it('a schedule model is optional: null by default, trimmed, 1-100 chars; null clears it', () => {
+    const schedule = { name: 'n', cron: '0 9 * * *', title: 't', repo: 'r', kind: 'work' as const };
+    expect(CreateScheduleRequestSchema.parse(schedule).model).toBeNull();
+    expect(CreateScheduleRequestSchema.parse({ ...schedule, model: ' haiku ' }).model).toBe(
+      'haiku',
+    );
+    for (const model of ['', '   ', 'x'.repeat(101)]) {
+      expect(CreateScheduleRequestSchema.safeParse({ ...schedule, model }).success).toBe(false);
+    }
+    expect(UpdateScheduleRequestSchema.parse({}).model).toBeUndefined();
+    expect(UpdateScheduleRequestSchema.parse({ model: null }).model).toBeNull();
+    expect(UpdateScheduleRequestSchema.parse({ model: 'sonnet' }).model).toBe('sonnet');
   });
 
   it('defaults workflow_id to conductor (ADR-0010)', () => {

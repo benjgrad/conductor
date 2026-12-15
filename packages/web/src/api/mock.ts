@@ -1660,6 +1660,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
             priority: req.priority,
             required_tags: req.required_tags,
             machine_ids: machineIds,
+            model: req.model,
             next_run_at: req.enabled
               ? (nextRunAfter(req.cron, req.timezone, now())?.toISOString() ?? null)
               : null,
@@ -1716,6 +1717,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
           timezone,
           enabled,
           machine_ids: machineIds,
+          model: patch.model === undefined ? cur.model : patch.model,
           next_run_at,
           updated_at: bumpedAt(cur.updated_at),
         };

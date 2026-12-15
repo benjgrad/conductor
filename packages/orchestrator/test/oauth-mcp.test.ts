@@ -1097,9 +1097,7 @@ describe('/mcp tools (approved set)', () => {
       { id, name: 'Server' },
     ]);
     const any = await call(a.access, 'create_ticket', base);
-    expect(
-      (await call(a.access, 'get_ticket', { ticket: any.body.id })).body.machines,
-    ).toBeNull();
+    expect((await call(a.access, 'get_ticket', { ticket: any.body.id })).body.machines).toBeNull();
     for (const machines of [['Nope'], []]) {
       const bad = await call(a.access, 'create_ticket', { ...base, machines });
       expect(bad.isError).toBe(true);

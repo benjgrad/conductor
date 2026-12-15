@@ -561,6 +561,42 @@
         "fencing_token",
         "payload"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "precheck_result"
+        },
+        "msg_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "session_id": {
+          "type": "null"
+        },
+        "fencing_token": {
+          "type": "null"
+        },
+        "payload": {
+          "$ref": "#/definitions/PrecheckResultPayload"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "seq",
+        "session_id",
+        "fencing_token",
+        "payload"
+      ]
     }
   ],
   "definitions": {
@@ -2088,6 +2124,88 @@
       "required": [
         "request_id",
         "session_ids"
+      ]
+    },
+    "PrecheckResultPayload": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "job_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "command_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "exit_code": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "stdout": {
+              "type": "string",
+              "maxLength": 16384
+            },
+            "stderr_tail": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "job_id",
+            "command_id",
+            "duration_ms",
+            "exit_code",
+            "stdout"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "job_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "command_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "error": {
+              "type": "string",
+              "enum": [
+                "timeout",
+                "spawn_failed",
+                "output_too_large"
+              ]
+            },
+            "detail": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "job_id",
+            "command_id",
+            "duration_ms",
+            "error"
+          ]
+        }
       ]
     }
   }

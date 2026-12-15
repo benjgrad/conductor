@@ -62,6 +62,15 @@ export const ASSISTANT_FIXTURE_IDS = {
   resultMsg: '00000000-0000-4000-8000-0000000b0002',
 } as const;
 
+/** ADR-0050: fixed ids for the schedule pre-check frames. */
+export const PRECHECK_FIXTURE_IDS = {
+  job: '5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d',
+  command: '6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e',
+  schedule: '7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f',
+  jobMsg: '00000000-0000-4000-8000-0000000c0001',
+  resultMsg: '00000000-0000-4000-8000-0000000c0002',
+} as const;
+
 /** M2-T18b (ADR-0021): fixed ids, so adding these fixtures shifts no other fixture's msg_id. */
 export const UPDATE_FIXTURE_IDS = {
   updateMsg: '00000000-0000-4000-8000-0000000c0001',
@@ -354,6 +363,20 @@ export const DAEMON_FIXTURES: {
       expires_at: '2026-10-22T12:30:00.000Z',
     },
   },
+  precheck_result: {
+    type: 'precheck_result',
+    msg_id: PRECHECK_FIXTURE_IDS.resultMsg,
+    seq: 40,
+    session_id: null,
+    fencing_token: null,
+    payload: {
+      job_id: PRECHECK_FIXTURE_IDS.job,
+      command_id: PRECHECK_FIXTURE_IDS.command,
+      duration_ms: 1200,
+      exit_code: 0,
+      stdout: 'https://github.com/acme/app/pull/7 PRRT_1 PRRC_9 2026-12-15T10:00:00Z\n',
+    },
+  },
   assistant_result: {
     type: 'assistant_result',
     msg_id: ASSISTANT_FIXTURE_IDS.resultMsg,
@@ -534,6 +557,24 @@ export const ORCHESTRATOR_FIXTURES: {
       behavior: 'deny',
       scope: 'once',
       message: 'Not on this machine; ask me first.',
+    },
+  },
+  precheck_job: {
+    type: 'precheck_job',
+    msg_id: PRECHECK_FIXTURE_IDS.jobMsg,
+    seq: null,
+    session_id: null,
+    fencing_token: null,
+    payload: {
+      command_id: PRECHECK_FIXTURE_IDS.command,
+      job_id: PRECHECK_FIXTURE_IDS.job,
+      cmd: 'gh pr list --author @me --json url --jq ".[].url"',
+      timeout_ms: 60000,
+      env: {
+        CONDUCTOR_SCHEDULE_ID: PRECHECK_FIXTURE_IDS.schedule,
+        CONDUCTOR_SCHEDULED_FOR: '2026-12-15T15:00:00.000Z',
+        CONDUCTOR_LAST_RUN_AT: '2026-12-15T14:30:04.000Z',
+      },
     },
   },
   assistant_job: {

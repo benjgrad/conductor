@@ -37,13 +37,14 @@ use conductor_protocol::tool_policy::{forces_dont_ask, resolve_tool_policy};
 use conductor_protocol::{
     AssistantJobPayload, DAEMON_AUTH_HEADER, DAEMON_FEATURE_AGENT_ATTACHMENTS,
     DAEMON_FEATURE_ASSISTANT_JOB, DAEMON_FEATURE_MEMORY, DAEMON_FEATURE_MESSAGE_ATTACHMENTS,
-    DAEMON_FEATURE_PAGES, DAEMON_FEATURE_PERMISSION_MODE, DAEMON_FEATURE_RUN_GATE,
-    DAEMON_FEATURE_TICKET_ATTACHMENTS, DAEMON_FEATURE_TRIAGE, DaemonToOrchestrator,
-    EvaluateConditionsArgs, KillPayload, NO_CONVERSATION_REASON, NO_OUTCOME_OUTPUT_CHARS,
-    OrchestratorToDaemon, PROTOCOL_VERSION, PermissionDecisionPayload, RunActionPayload,
-    RunActionPayloadAction, RunCmdPayload, STDERR_TAIL_CHARS, STDERR_TAIL_LINES, SendInputPayload,
-    SendMessagePayload, SessionEventPayload, StartSessionPayload, TranscriptPayload,
-    WorktreeStatusPayloadSessionsItem, auth::daemon_auth_header_value,
+    DAEMON_FEATURE_PAGES, DAEMON_FEATURE_PERMISSION_MODE, DAEMON_FEATURE_PRECHECK_JOB,
+    DAEMON_FEATURE_RUN_GATE, DAEMON_FEATURE_TICKET_ATTACHMENTS, DAEMON_FEATURE_TRIAGE,
+    DaemonToOrchestrator, EvaluateConditionsArgs, KillPayload, NO_CONVERSATION_REASON,
+    NO_OUTCOME_OUTPUT_CHARS, OrchestratorToDaemon, PROTOCOL_VERSION, PermissionDecisionPayload,
+    PrecheckJobPayload, RunActionPayload, RunActionPayloadAction, RunCmdPayload, STDERR_TAIL_CHARS,
+    STDERR_TAIL_LINES, SendInputPayload, SendMessagePayload, SessionEventPayload,
+    StartSessionPayload, TranscriptPayload, WorktreeStatusPayloadSessionsItem,
+    auth::daemon_auth_header_value,
 };
 
 /// 06 §Attachments (chat): a message's attachment refs as the ones a start carries (the same
@@ -85,6 +86,7 @@ use crate::claude::outcome_server::{PERMISSION_SHUTDOWN, PERMISSION_UNSUPPORTED_
 use crate::claude::transcript::{
     find_transcript, has_transcript_in_cwd, read_transcript_tail, transcript_chunks,
 };
+use crate::commands::precheck::run_precheck;
 use crate::commands::runner::{
     CancelToken, CommandOutputChunk, CommandResult, CommandRunner, RunCommandOptions, RunError,
 };
@@ -367,6 +369,10 @@ struct State {
     /// In the order they were sent.
     sent_permissions: Vec<SentPermission>,
     runner: Option<Arc<dyn CommandRunner>>,
+    /// ADR-0050: the pre-checks' own runner (one slot, outside the build semaphore).
+    precheck_runner: Option<Arc<dyn CommandRunner>>,
+    /// ADR-0050: pre-checks running or queued (the drain waits for them).
+    prechecks: usize,
     ports: PortPool,
     next_id: u64,
     rescan_watch: Option<AbortHandle>,
@@ -763,7 +769,7 @@ impl Core {
         if let Some(r) = ack.reason.as_ref().filter(|r| !r.is_empty()) {
             payload["reason"] = json!(r);
         }
-        let (sid, token) = if m.kind == "assistant_job" {
+        let (sid, token) = if m.kind == "assistant_job" || m.kind == "precheck_job" {
             (Value::Null, Value::Null)
         } else {
             (json!(m.sid), json!(m.token))
@@ -837,6 +843,8 @@ impl Core {
                 DAEMON_FEATURE_TRIAGE,
                 // ADR-0047: its outcome server has `save_memory`.
                 DAEMON_FEATURE_MEMORY,
+                // ADR-0050: it runs schedule pre-checks.
+                DAEMON_FEATURE_PRECHECK_JOB,
             ],
         });
         // Local mode keeps M1's `enrollment_token: null`; an enrolled daemon authenticates on the
@@ -936,6 +944,9 @@ impl Core {
             }
             OrchestratorToDaemon::AssistantJob { payload, .. } => {
                 self.assistant_job(&mut st, payload);
+            }
+            OrchestratorToDaemon::PrecheckJob { payload, .. } => {
+                self.precheck_job(&mut st, payload);
             }
             OrchestratorToDaemon::UpdateAvailable { payload, .. } => {
                 self.on_update_available(&mut st, payload);
@@ -3538,6 +3549,55 @@ impl Core {
         });
     }
 
+    // ============================================================ ADR-0050: schedule pre-checks
+
+    /// Pre-checks queue up to this many (running or waiting) before one is refused `busy`.
+    const PRECHECK_QUEUE_MAX: usize = 4;
+
+    fn precheck_job(&self, st: &mut State, job: PrecheckJobPayload) {
+        let m = Meta {
+            kind: "precheck_job",
+            cid: Some(job.command_id),
+            sid: Uuid::nil(),
+            token: 0,
+        };
+        if !self.dedupe(st, m) {
+            return;
+        }
+        st.in_flight.remove(&job.command_id);
+        if st.prechecks >= Self::PRECHECK_QUEUE_MAX {
+            self.finish(m, false, Some("busy"));
+            return;
+        }
+        self.finish(m, true, None);
+        let Some(core) = self.arc() else {
+            return;
+        };
+        st.prechecks += 1;
+        let runner = st
+            .precheck_runner
+            .get_or_insert_with(|| (self.create_runner)(1))
+            .clone();
+        let root = self.config.root_dir.clone();
+        // Like an assistant job (TD-210): one still running when the daemon stops is not killed
+        // (it ends at its timeout, at most 120 s), and its result is lost with the process; the
+        // orchestrator then expires it as a failed pre-check.
+        tokio::spawn(async move {
+            let payload = run_precheck(runner, &root, &job).await;
+            let mut st = core.lock();
+            st.prechecks = st.prechecks.saturating_sub(1);
+            core.push_durable(
+                &st,
+                DurableMessage::PrecheckResult {
+                    msg_id: Uuid::new_v4(),
+                    session_id: (),
+                    fencing_token: (),
+                    payload,
+                },
+            );
+        });
+    }
+
     // ============================================================ transcripts (ADR-0008)
 
     /// The reply to `fetch_transcript`, located only from this daemon's store (never from the
@@ -4012,6 +4072,8 @@ impl Daemon {
                     checkouts: HashMap::new(),
                     sent_permissions: Vec::new(),
                     runner: None,
+                    precheck_runner: None,
+                    prechecks: 0,
                     ports,
                     next_id: 0,
                     rescan_watch: None,

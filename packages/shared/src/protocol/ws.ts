@@ -13,6 +13,7 @@ import { CapabilitySchema } from '../machines/capabilities.js';
 import { GitShaSchema, PrUrlSchema } from './actions.js';
 import { QuestionOptionsSchema } from './question-options.js';
 import { ProposedChecksSchema } from '../workflow/repo-checks.js';
+import { PRECHECK_CMD_MAX, PRECHECK_OUTPUT_MAX, PRECHECK_TIMEOUT_MAX_MS } from '../api/schedules.js';
 import {
   AbsolutePathSchema,
   InventoryRepoSchema,
@@ -106,6 +107,11 @@ export const DAEMON_FEATURE_TRIAGE = 'triage';
  * `memory` and a note in the prompt instead.
  */
 export const DAEMON_FEATURE_MEMORY = 'memory';
+/**
+ * ADR-0050: the daemon runs a schedule's pre-check (`precheck_job`) and replies with
+ * `precheck_result`. A schedule's pre-check goes only to a machine with it.
+ */
+export const DAEMON_FEATURE_PRECHECK_JOB = 'precheck_job';
 /** The `register.features` names conductor knows. */
 export const DAEMON_FEATURES = [
   DAEMON_FEATURE_ASSISTANT_JOB,
@@ -117,6 +123,7 @@ export const DAEMON_FEATURES = [
   DAEMON_FEATURE_RUN_GATE,
   DAEMON_FEATURE_TRIAGE,
   DAEMON_FEATURE_MEMORY,
+  DAEMON_FEATURE_PRECHECK_JOB,
 ] as const;
 
 /** M1-T11: a newer connection for the same machine id replaced this one. */
@@ -781,6 +788,57 @@ export const AssistantResultMessageSchema = msg('assistant_result', AssistantRes
   seq: SeqSchema,
 });
 
+// ------------------------------------------------------------ schedule pre-checks (ADR-0050)
+// A schedule's deterministic check: `sh -c <cmd>` on the user's machine with no model, in an
+// empty private directory, killed at `timeout_ms`. Sent only to a daemon whose `register.features`
+// has DAEMON_FEATURE_PRECHECK_JOB.
+
+/** Cap on `precheck_result.stderr_tail` and `detail`. */
+export const PRECHECK_DETAIL_MAX = 500;
+
+/** Why a pre-check produced no exit code. */
+export const PrecheckJobErrorSchema = z.enum([
+  /** Killed at `timeout_ms`. */
+  'timeout',
+  /** The shell could not be started. */
+  'spawn_failed',
+  /** stdout went past PRECHECK_OUTPUT_MAX bytes. */
+  'output_too_large',
+]);
+export type PrecheckJobError = z.infer<typeof PrecheckJobErrorSchema>;
+
+const precheckResultBase = {
+  job_id: UuidSchema,
+  command_id: UuidSchema,
+  duration_ms: z.number().int().nonnegative(),
+};
+/** The command ran to its end: its exit code, its stdout (the findings) and its stderr's tail. */
+export const PrecheckResultExitSchema = z.object({
+  ...precheckResultBase,
+  exit_code: z.number().int(),
+  stdout: z.string().max(PRECHECK_OUTPUT_MAX),
+  stderr_tail: z.string().max(PRECHECK_DETAIL_MAX).optional(),
+});
+/** The command did not run to its end. */
+export const PrecheckResultErrorSchema = z.object({
+  ...precheckResultBase,
+  error: PrecheckJobErrorSchema,
+  detail: z.string().max(PRECHECK_DETAIL_MAX).optional(),
+});
+/**
+ * ADR-0050: the result of one `precheck_job`. Machine-level and **durable** (`seq` required,
+ * deduped on `(machine_id, seq)`), like `assistant_result`.
+ */
+export const PrecheckResultPayloadSchema = z.union([
+  PrecheckResultExitSchema,
+  PrecheckResultErrorSchema,
+]);
+export type PrecheckResultPayload = z.infer<typeof PrecheckResultPayloadSchema>;
+export const PrecheckResultMessageSchema = msg('precheck_result', PrecheckResultPayloadSchema, {
+  ...machineEnv,
+  seq: SeqSchema,
+});
+
 // ------------------------------------------------------------ worktree cleanup (07)
 
 /** Cap on `worktree_status_request.session_ids`; the daemon asks in chunks of at most this. */
@@ -816,6 +874,7 @@ export const DaemonToOrchestratorSchema = z.discriminatedUnion('type', [
   PermissionRequestMessageSchema,
   AssistantResultMessageSchema,
   WorktreeStatusRequestMessageSchema,
+  PrecheckResultMessageSchema,
 ]);
 export type DaemonToOrchestrator = z.infer<typeof DaemonToOrchestratorSchema>;
 export type DaemonMessageType = DaemonToOrchestrator['type'];
@@ -1264,6 +1323,29 @@ export const AssistantJobMessageSchema = msg(
 );
 
 /**
+ * ADR-0050: run one schedule pre-check (an outbox command, acked; machine envelope). The daemon
+ * runs `sh -c <cmd>` in a fresh empty private directory, with its own environment (so `gh` and the
+ * like find their logins) plus `env`, kills the process tree at `timeout_ms`, and replies with one
+ * `precheck_result` per job_id (deduped on command_id).
+ */
+export const PrecheckJobPayloadSchema = z.object({
+  command_id: UuidSchema,
+  job_id: UuidSchema,
+  cmd: z.string().min(1).max(PRECHECK_CMD_MAX),
+  timeout_ms: z.number().int().positive().max(PRECHECK_TIMEOUT_MAX_MS),
+  /** Set in the command's environment. */
+  env: z.object({
+    CONDUCTOR_SCHEDULE_ID: UuidSchema,
+    /** The run's due time (ISO). */
+    CONDUCTOR_SCHEDULED_FOR: z.string(),
+    /** When the schedule last made a ticket (ISO); absent = never. */
+    CONDUCTOR_LAST_RUN_AT: z.string().optional(),
+  }),
+});
+export type PrecheckJobPayload = z.infer<typeof PrecheckJobPayloadSchema>;
+export const PrecheckJobMessageSchema = msg('precheck_job', PrecheckJobPayloadSchema, orchMachineEnv);
+
+/**
  * ADR-0021 §1 (M2-T18b): the orchestrator serves a newer daemon build than this machine runs.
  * A direct machine-level frame sent after `registered` (no command_id, no ack, not in the outbox;
  * re-sent on every register). `file` must name `version` (daemonTarballMatches); the daemon
@@ -1319,6 +1401,7 @@ export const OrchestratorToDaemonSchema = z.discriminatedUnion('type', [
   FetchTranscriptMessageSchema,
   PermissionDecisionMessageSchema,
   AssistantJobMessageSchema,
+  PrecheckJobMessageSchema,
   UpdateAvailableMessageSchema,
   WorktreeStatusMessageSchema,
 ]);
@@ -1337,7 +1420,8 @@ export type OrchestratorCommand = Extract<
       | 'send_message'
       | 'kill'
       | 'permission_decision'
-      | 'assistant_job';
+      | 'assistant_job'
+      | 'precheck_job';
   }
 >;
 

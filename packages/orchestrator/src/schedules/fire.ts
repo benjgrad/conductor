@@ -95,6 +95,7 @@ export async function fireSchedule(
     kind: row.kind,
     schedule_id: row.id,
     scheduled_for: scheduledFor,
+    model: row.model,
   });
   if (ticket === null) {
     await tx.query('UPDATE ticket_schedule SET next_run_at = $2 WHERE id = $1', [row.id, advance]);

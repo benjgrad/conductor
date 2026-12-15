@@ -145,6 +145,7 @@ describe('Schedule sheet (UXR-83 FR-3)', () => {
         timezone: 'America/Toronto',
         enabled: true,
         machines: null,
+        model: null,
       }),
     ]);
     expect((await row('Standup')).getByText('Weekdays at 08:00 (Toronto)')).toBeTruthy();
@@ -200,6 +201,25 @@ describe('Schedule sheet (UXR-83 FR-3)', () => {
     expect(
       (await api.listSchedules()).schedules.find((x) => x.id === SCHEDULE_IDS.weekly)?.cron,
     ).toBe('30 8 * * 1,4');
+  });
+
+  it('Model: shown on the row, pre-filled, set and cleared (blank = default)', async () => {
+    const api = createMockApi({ now });
+    const { onOpen } = renderPage(SCHEDULE_IDS.prSweep, api);
+    expect((await row('PR sweep')).getByText('haiku')).toBeTruthy();
+    const s = within(await screen.findByRole('dialog'));
+    const model = s.getByRole<HTMLInputElement>('combobox', { name: /^Model/ });
+    expect(model.value).toBe('haiku');
+    const save = vi.spyOn(api, 'saveSchedule');
+    fireEvent.change(model, { target: { value: '  ' } });
+    fireEvent.click(s.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith(null));
+    expect(save.mock.calls[0]).toEqual([
+      SCHEDULE_IDS.prSweep,
+      { expected_updated_at: expect.any(String) as string, model: null },
+    ]);
+    const saved = (await api.listSchedules()).schedules.find((x) => x.id === SCHEDULE_IDS.prSweep);
+    expect(saved?.model).toBeNull();
   });
 
   it('Delete asks first: Keep cancels, Delete removes', async () => {

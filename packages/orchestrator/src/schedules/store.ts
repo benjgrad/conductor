@@ -95,6 +95,7 @@ export function toScheduleDto(
     priority: row.priority,
     required_tags: row.required_tags,
     machine_ids: row.machine_ids,
+    model: row.model,
     next_run_at: iso(row.next_run_at),
     next_runs: previewRuns(row, now),
     last_run_at: iso(row.last_run_at),
@@ -282,8 +283,9 @@ export async function createSchedule(
   try {
     const r = await deps.db.query<TicketScheduleRow>(
       'INSERT INTO ticket_schedule (account_id, name, cron, timezone, enabled, title, body, repo, ' +
-        'workflow_id, kind, priority, required_tags, machine_ids, next_run_at, created_by) ' +
-        'VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *',
+        'workflow_id, kind, priority, required_tags, machine_ids, next_run_at, created_by, model) ' +
+        'VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ' +
+        'RETURNING *',
       [
         scope.account_id,
         body.name,
@@ -300,6 +302,7 @@ export async function createSchedule(
         machines.ids,
         body.enabled ? nextRunAfter(body.cron, body.timezone, now) : null,
         by,
+        body.model,
       ],
     );
     const row = { ...r.rows[0]!, last_ticket_status: null };
@@ -370,7 +373,7 @@ export async function updateSchedule(
       const u = await tx.query<TicketScheduleRow>(
         'UPDATE ticket_schedule SET name = $2, cron = $3, timezone = $4, enabled = $5, ' +
           'title = $6, body = $7, repo = $8, workflow_id = $9, kind = $10, priority = $11, ' +
-          'required_tags = $12, machine_ids = $13, next_run_at = $14, ' +
+          'required_tags = $12, machine_ids = $13, next_run_at = $14, model = $15, ' +
           // Strictly later than the read value, so `expected_updated_at` always sees an edit.
           "updated_at = greatest(now(), updated_at + interval '1 millisecond') " +
           'WHERE id = $1 RETURNING *',
@@ -389,6 +392,8 @@ export async function updateSchedule(
           patch.required_tags ?? row.required_tags,
           machineIds === undefined ? row.machine_ids : machineIds,
           nextRunAt,
+          // An explicit null clears it; absent keeps it.
+          patch.model === undefined ? row.model : patch.model,
         ],
       );
       return { ok: true as const, row: u.rows[0]! };

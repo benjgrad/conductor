@@ -180,6 +180,8 @@ export function toSnapshot(
       kind: (ticket as Partial<Pick<SessionSnapshot['ticket'], 'kind'>>).kind ?? null,
       // ADR-0037 §4 (C2): the planning prompt splits an L ticket.
       size: ticket.size ?? null,
+      // ADR-0032 amendment: the schedule's model, if any.
+      model: ticket.model ?? null,
     },
     machine_id: session.machine_id,
     workflow_id: session.workflow_id,

@@ -42,6 +42,9 @@ The missing piece was *when* to start a ticket.
 - **Bad / accepted cost**: a run still needs a repo (`ticket.repo` is required, and the claim and worktree need it). A pin by machine id breaks when the machine re-enrolls (`pinned_machine_revoked` warns). Every run leaves a Done card. Tools the machine's settings don't pre-allow raise permission prompts on every run. Editing `routine` is an admin `save_workflow`, like `conductor`.
 - **Follow-ups**: a Schedules page in the web app; ticket-level required capabilities (e.g. `skill:mtd…`) so routing can pick the machine by tool instead of by pin; repo-less routines; a "supersede the open run" overlap policy; collapsing old routine cards.
 
+## Amendment (2026-12-15): a model per schedule
+A schedule may name the Claude model its runs start on (`ticket_schedule.model`, null = the default), so short recurring sweeps can run on a cheaper model. Each run's ticket copies it (`ticket.model`), and apply's `startSession` uses `ticket.model ?? state.model` for the ticket's agent states, so a resumed or answered session stays on it. Reviewer (`review.model`), QA and triage starts keep their own model. The value is a free string (an alias such as `haiku` or a full id, as the CLI's `--model` takes); the daemon already passed `start_session.model` through. Editable in the schedule sheet and MCP `save_schedule`, shown in `list_schedules`. Additive: two nullable columns.
+
 ## Revisit when
 - a second orchestrator replica runs (the sweep is already safe: row locks plus the unique key);
 - users need sub-15-minute schedules or event triggers (webhooks) instead of time.

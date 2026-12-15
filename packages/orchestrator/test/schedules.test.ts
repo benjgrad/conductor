@@ -5,7 +5,9 @@ import { randomBytes } from 'node:crypto';
 import { ROUTINE_WORKFLOW_ID, type AccountScope } from '@conductor/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { InMemoryBoardBus } from '../src/contracts.js';
-import type { TicketRow, TicketScheduleRow } from '../src/db/types.js';
+import type { OutboxRow, TicketRow, TicketScheduleRow } from '../src/db/types.js';
+import { createEngineService } from '../src/engine/index.js';
+import { claimWork } from '../src/gateway/claim.js';
 import { sweepSchedulesOnce } from '../src/schedules/sweep.js';
 import {
   createSchedule,
@@ -17,6 +19,8 @@ import {
   type ScheduleDeps,
 } from '../src/schedules/store.js';
 import { copyLocalWorkflows, useTestDatabase } from './db.js';
+import { enrolled, newAccount } from './gateway/auth-harness.js';
+import { seedInventory } from './gateway/inventory-seed.js';
 
 const db = useTestDatabase();
 const LOCAL = { mode: 'local' } as const;
@@ -335,5 +339,60 @@ describe('run now (ADR-0032)', () => {
       run.ok ? run.ticket_id : '',
     ]);
     expect(t.rows[0]?.schedule_id).toBeNull();
+  });
+});
+
+describe('schedule model (ADR-0032 amendment)', () => {
+  it('is saved trimmed, kept when a patch leaves it out, and cleared by null', async () => {
+    const scope = await account();
+    const dto = await created(deps(T0), scope, { model: ' haiku ' });
+    expect(dto.model).toBe('haiku');
+    expect((await rowOf(dto.id)).model).toBe('haiku');
+    const kept = await updateSchedule(deps(T0), scope, dto.id, { title: 'Renamed' });
+    expect(kept.ok && kept.dto.model).toBe('haiku');
+    const set = await updateSchedule(deps(T0), scope, dto.id, { model: 'sonnet' });
+    expect(set.ok && set.dto.model).toBe('sonnet');
+    const cleared = await updateSchedule(deps(T0), scope, dto.id, { model: null });
+    expect(cleared.ok && cleared.dto.model).toBeNull();
+    expect((await created(deps(T0), scope)).model).toBeNull();
+    const listed = await listSchedules(db.pool, scope.account_id, T0);
+    expect(listed.schedules.map((x) => x.model)).toEqual([null, null]);
+  });
+
+  // The ticket's verification: through the real claim and engine, a run of a schedule with a model
+  // starts its agent on that model (`start_session.model`, which the daemon passes as --model); a
+  // run of one without starts on the default (no model in the payload).
+  it("a run's ticket copies the model and its session starts on it; none = the default", async () => {
+    const scope = await newAccount(db.pool);
+    const { machine_id } = await enrolled(db.pool, scope);
+    await db.pool.query(`UPDATE machine SET status = 'online', max_sessions = 10 WHERE id = $1`, [
+      machine_id,
+    ]);
+    await seedInventory(db.pool, machine_id, { remote: 'github.com/acme/app' });
+    const engine = createEngineService({ db: db.pool, boardBus: new InMemoryBoardBus() }).engine;
+
+    const startOf = async (over: Record<string, unknown>) => {
+      const dto = await created(deps(T0), scope, over);
+      const run = await runScheduleNow(deps(T0), scope, dto.id);
+      if (!run.ok) throw new Error(run.message);
+      const claimed = await claimWork(db.pool, engine, machine_id, 1, { log: () => {} });
+      if (claimed.status !== 'claimed') throw new Error(`no claim: ${claimed.reason}`);
+      expect(claimed.ticketId).toBe(run.ticket_id);
+      const [t] = await ticketsOf(dto.id);
+      const out = await db.pool.query<OutboxRow>(
+        "SELECT * FROM outbox WHERE session_id = $1 AND kind = 'start_session'",
+        [claimed.sessionId],
+      );
+      expect(out.rows).toHaveLength(1);
+      return { ticket: t!, payload: out.rows[0]!.payload as Record<string, unknown> };
+    };
+
+    const cheap = await startOf({ model: 'haiku' });
+    expect(cheap.ticket.model).toBe('haiku');
+    expect(cheap.payload.model).toBe('haiku');
+
+    const plain = await startOf({});
+    expect(plain.ticket.model).toBeNull();
+    expect('model' in plain.payload).toBe(false);
   });
 });

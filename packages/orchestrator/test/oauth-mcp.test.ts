@@ -510,8 +510,9 @@ describe('/mcp', () => {
     // decide_proposed_ticket, and R17 (Ben, 2026-11-11) to 24 KB for simulate_workflow, and
     // ADR-0047 to 25 KB for list_memories / delete_memory, ADR-0033's workflow-patch amendment
     // (Ben, 2026-12-01) to 26 KB for propose_change `patch` and get_workflow `full` (ADR-0048's
-    // pause_ticket / resume_ticket fit inside it).
-    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(26 * 1024);
+    // pause_ticket / resume_ticket fit inside it), and the ADR-0032 schedule-model amendment to
+    // 27 KB for save_schedule `model` (the list was ~6 bytes under 26 KB before it).
+    expect(Buffer.byteLength(list.text, 'utf8')).toBeLessThanOrEqual(27 * 1024);
 
     const created = await call(a.access, 'create_ticket', {
       title: 'From MCP',
@@ -1521,6 +1522,7 @@ describe('/mcp schedule tools', () => {
       repo: 'https://github.com/Acme/App.git',
       kind: 'work',
       machines: ['work laptop'],
+      model: 'haiku',
     });
     expect(saved.isError).toBe(false);
     const id = saved.body.id as string;
@@ -1529,12 +1531,13 @@ describe('/mcp schedule tools', () => {
       repo: 'github.com/Acme/App',
       workflow_id: 'routine',
       machine_ids: [machineId],
+      model: 'haiku',
       enabled: true,
     });
 
     const listed = await call(a.access, 'list_schedules', {});
     const [only] = listed.body.schedules as Record<string, unknown>[];
-    expect(only).toMatchObject({ id, name: 'PRs and Jira', body_truncated: true });
+    expect(only).toMatchObject({ id, name: 'PRs and Jira', model: 'haiku', body_truncated: true });
     expect((only!.body as string).length).toBeLessThanOrEqual(300);
     expect((await call(b.access, 'list_schedules', {})).body.schedules).toEqual([]);
 

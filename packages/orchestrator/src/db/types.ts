@@ -211,6 +211,12 @@ export interface TicketRow {
    */
   size?: TicketSize | null;
   /**
+   * ADR-0032 amendment (migration 1764800000000): the Claude model the ticket's agent states start
+   * on (copied from its schedule), or null for the workflow's / machine's default. Optional only so
+   * hand-built rows in tests may leave it out.
+   */
+  model?: string | null;
+  /**
    * ADR-0039 (migration 1764000000000): jsonb, the ticket's own base (`TicketBase`), or null for the
    * workflow's `base_default`. Optional only so hand-built rows in tests may leave it out.
    */
@@ -631,6 +637,8 @@ export interface TicketScheduleRow {
   required_tags: string[];
   /** Each run's `ticket.repo_allow_machines`; null = any machine. */
   machine_ids: string[] | null;
+  /** Each run's `ticket.model` (migration 1764800000000); null = the default model. */
+  model: string | null;
   /** When the sweep fires it next; null while disabled. */
   next_run_at: Date | null;
   last_run_at: Date | null;

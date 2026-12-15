@@ -486,6 +486,8 @@ export interface NewTicket {
   size?: TicketSize | null;
   /** ADR-0039: the ticket's own base; absent ≡ null (the workflow's `base_default`). */
   base?: TicketBase | null;
+  /** ADR-0032 amendment: the model its agent states start on (a schedule's); absent ≡ null. */
+  model?: string | null;
   /** ADR-0032: the schedule run it comes from; both or neither. */
   schedule_id?: string | null;
   scheduled_for?: Date | null;
@@ -501,7 +503,7 @@ export async function insertTicketRow(tx: Queryable, t: NewTicket): Promise<Tick
   const res = await tx.query<TicketRow>(
     'INSERT INTO ticket (external_ref, repo, title, body, workflow_id, required_tags, ' +
       'repo_allow_machines, priority, kind, account_id, schedule_id, scheduled_for, size, base, ' +
-      'status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ' +
+      'status, model) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ' +
       'ON CONFLICT (schedule_id, scheduled_for) WHERE schedule_id IS NOT NULL DO NOTHING ' +
       'RETURNING *',
     [
@@ -520,6 +522,7 @@ export async function insertTicketRow(tx: Queryable, t: NewTicket): Promise<Tick
       t.size ?? null,
       t.base == null ? null : JSON.stringify(t.base),
       t.status ?? 'ready',
+      t.model ?? null,
     ],
   );
   return res.rows[0] ?? null;

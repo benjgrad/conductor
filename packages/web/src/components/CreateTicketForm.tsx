@@ -4,6 +4,7 @@ import {
   TICKET_KINDS,
   TICKET_SIZES,
   TicketSizeSchema,
+  type MachineRow,
   type RepoSuggestion,
   type TicketKind,
   type TicketSize,
@@ -69,6 +70,9 @@ export function CreateTicketForm({
   const [size, setSize] = useState<TicketSize | null>(null);
   // 06 §Backlog: create it in the Backlog, where no agent picks it up yet.
   const [backlog, setBacklog] = useState(false);
+  // The machines that may work on it (`machines`); none checked = any machine with the repo.
+  const [machines, setMachines] = useState<MachineRow[]>([]);
+  const [machineIds, setMachineIds] = useState<string[]>([]);
   // ADR-0039: the ticket's own base; null = its kind's default.
   const [base, setBase] = useState<BaseChoice>({ value: null, valid: true });
   const [baseKey, setBaseKey] = useState(0);
@@ -99,6 +103,20 @@ export function CreateTicketForm({
       cancelled = true;
     };
   }, [api, reposKey]);
+
+  // Best effort, as the repo list: without it there is no machine picker (any machine).
+  useEffect(() => {
+    let cancelled = false;
+    api.listMachines().then(
+      (rows) => {
+        if (!cancelled) setMachines(rows.filter((r) => r.revoked_at === null));
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
 
   // The dialog takes focus when it opens (not the title field: that would pop the keyboard up).
   useEffect(() => {
@@ -160,6 +178,7 @@ export function CreateTicketForm({
         ...(sendBase.value !== null ? { base: sendBase.value } : {}),
         ...(uploads.ids.length > 0 ? { attachment_ids: uploads.ids } : {}),
         ...(backlog ? { backlog: true } : {}),
+        ...(machineIds.length > 0 ? { machines: machineIds } : {}),
       });
       uploads.reset();
       setTitle('');
@@ -168,6 +187,7 @@ export function CreateTicketForm({
       setKind(null);
       setSize(null);
       setBacklog(false);
+      setMachineIds([]);
       setBase({ value: null, valid: true });
       setBaseKey((k) => k + 1);
       // The repo stays chosen; its ranking changed.
@@ -270,6 +290,37 @@ export function CreateTicketForm({
       <div className="wide">
         <AttachmentPicker api={api} uploads={uploads} />
       </div>
+      {machines.length > 1 && (
+        <details className="wide machine-choice" open={machineIds.length > 0}>
+          <summary>
+            Machines:{' '}
+            {machineIds.length === 0
+              ? 'any'
+              : machines
+                  .filter((m) => machineIds.includes(m.id))
+                  .map((m) => m.name || m.hostname)
+                  .join(', ')}
+          </summary>
+          <fieldset>
+            <legend>Only these machines may work on it</legend>
+            <p className="muted">None checked: any machine with the repo.</p>
+            {machines.map((m) => (
+              <label key={m.id}>
+                <input
+                  type="checkbox"
+                  checked={machineIds.includes(m.id)}
+                  onChange={(e) =>
+                    setMachineIds((ids) =>
+                      e.target.checked ? [...ids, m.id] : ids.filter((x) => x !== m.id),
+                    )
+                  }
+                />
+                {m.name || m.hostname} <span className="muted">({m.status})</span>
+              </label>
+            ))}
+          </fieldset>
+        </details>
+      )}
       <label className="wide checkbox-field">
         <input type="checkbox" checked={backlog} onChange={(e) => setBacklog(e.target.checked)} />
         Put in backlog (no agent picks it up until you move it to the queue)

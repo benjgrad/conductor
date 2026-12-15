@@ -30,6 +30,7 @@ import { loadProposals } from '../engine/proposals.js';
 import { sessionPages } from '../engine/pages.js';
 import { seedConductorWorkflow, seedRoutineWorkflow } from '../engine/seed.js';
 import { DefinitionCache, TICKET_SELECT, type TicketCardRow } from '../engine/rows.js';
+import { resolveMachineRefs } from '../machines/resolve.js';
 import type { Db } from '../main.js';
 import { cardUpserted } from '../permissions/store.js';
 import {
@@ -372,6 +373,8 @@ export async function createTicket(
     const bad = await baseProblem(db, scope.account_id, body.workflow_id, body.base);
     if (bad !== null) return bad;
   }
+  const pinned = await ticketMachines(db, scope.account_id, body);
+  if (!pinned.ok) return pinned;
   // WF-T03: an explicit kind wins; else the repo's last ticket's; else the caller must say.
   const kind = body.kind ?? (await lastTicketKind(db, scope.account_id, repo));
   if (kind === null) {
@@ -385,7 +388,13 @@ export async function createTicket(
   }
   let created: { ticket: TicketRow; events: BoardSseEvent[] };
   try {
-    created = await insertNewTicket(db, scope, body, repo, kind);
+    created = await insertNewTicket(
+      db,
+      scope,
+      { ...body, repo_allow_machines: pinned.ids },
+      repo,
+      kind,
+    );
   } catch (err) {
     if (!(err instanceof AttachmentLinkError)) throw err;
     return { ok: false, status: err.status, code: err.code, message: err.message };
@@ -397,6 +406,36 @@ export async function createTicket(
     dto.warnings = ['no_machine_has_repo'];
   }
   return { ok: true, dto };
+}
+
+/**
+ * The machines a new ticket may run on (`repo_allow_machines`; null = any): `machines` (ids or
+ * names, resolved like a schedule's), or the legacy `repo_allow_machines` (ids). Unknown and
+ * ambiguous references, an empty list, and both fields at once are 400 at path `machines`.
+ */
+async function ticketMachines(
+  q: Queryable,
+  accountId: string,
+  body: Pick<z.output<typeof CreateTicketRequestSchema>, 'machines' | 'repo_allow_machines'>,
+): Promise<{ ok: true; ids: string[] | null } | Extract<CreateTicketResult, { ok: false }>> {
+  const bad = (message: string): Extract<CreateTicketResult, { ok: false }> => ({
+    ok: false,
+    status: 400,
+    code: 'bad_request',
+    message,
+    details: [{ path: 'machines', message }],
+  });
+  if (body.machines !== undefined && body.repo_allow_machines !== null) {
+    return bad('send machines or repo_allow_machines, not both');
+  }
+  const refs = body.machines ?? body.repo_allow_machines;
+  if (refs === null) return { ok: true, ids: null };
+  if (refs.length === 0) {
+    return bad('machines must name at least one machine (leave it out for any machine)');
+  }
+  const r = await resolveMachineRefs(q, accountId, refs);
+  if (!r.ok) return bad(r.message);
+  return { ok: true, ids: r.machines.map((m) => m.id) };
 }
 
 /** The insert, its attachments and its card event, in one transaction. */

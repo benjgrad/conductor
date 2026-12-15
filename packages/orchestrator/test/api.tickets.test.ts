@@ -1,5 +1,6 @@
 // GET / PATCH /api/tickets/:id: read a ticket in any column (a queued one has no session), edit
 // it where the card's column allows it (`ticket_editable`, `queued_ticket_editable`).
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import {
   API_PATHS,
@@ -127,6 +128,59 @@ describe('POST /api/tickets size (ADR-0037 §4, C2)', () => {
     const unsized = TicketDtoSchema.parse((await post({})).body);
     expect(unsized.size).toBeNull();
     expect((await post({ size: 'XL' })).status).toBe(400);
+  });
+});
+
+describe('POST /api/tickets machines (ticket ffc96327)', () => {
+  it('resolves ids and names (any case, or the hostname) into repo_allow_machines', async () => {
+    const accountId = (
+      await db.pool.query<{ account_id: string }>('SELECT account_id FROM ticket WHERE id = $1', [
+        (await createTicket()).id,
+      ])
+    ).rows[0]!.account_id;
+    const tag = randomUUID().slice(0, 8);
+    const insert = async (name: string, hostname: string) => {
+      const id = `m-${randomUUID()}`;
+      await db.pool.query(
+        'INSERT INTO machine (id, account_id, name, hostname, os, arch, cpu_total, mem_total_mb, ' +
+          'disk_free_mb, budget_cpu, budget_mem_mb, max_sessions, max_concurrent_builds) ' +
+          "VALUES ($1, $2, $3, $4, 'linux', 'x64', 8, 16000, 100000, 4, 8000, 2, 1)",
+        [id, accountId, name, hostname],
+      );
+      return id;
+    };
+    const server = await insert(`Server-${tag}`, `srv-${tag}`);
+    const mac = await insert(`Mac-${tag}`, `mac-${tag}.local`);
+    await insert(`Twin-${tag}`, `twin-a-${tag}`);
+    await insert(`Twin-${tag}`, `twin-b-${tag}`);
+    const post = (extra: Record<string, unknown>) =>
+      send('POST', API_PATHS.tickets, {
+        title: 'Pinned',
+        body: 'b',
+        repo: 'acme/app',
+        workflow_id: 'edit_wf',
+        kind: 'work',
+        ...extra,
+      });
+    const ok = await post({ machines: [`server-${tag}`, `mac-${tag}.local`, server] });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    expect(TicketDtoSchema.parse(ok.body).repo_allow_machines).toEqual([server, mac]);
+    const legacy = await post({ repo_allow_machines: [mac] });
+    expect(TicketDtoSchema.parse(legacy.body).repo_allow_machines).toEqual([mac]);
+    expect(TicketDtoSchema.parse((await post({})).body).repo_allow_machines).toBeNull();
+
+    for (const bad of [
+      { machines: ['nope'] },
+      { machines: [`twin-${tag}`] },
+      { machines: [] },
+      { repo_allow_machines: [] },
+      { repo_allow_machines: ['m-unknown'] },
+      { machines: [server], repo_allow_machines: [mac] },
+    ]) {
+      const res = await post(bad);
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+      expect(JSON.stringify(res.body)).toContain('machines');
+    }
   });
 });
 

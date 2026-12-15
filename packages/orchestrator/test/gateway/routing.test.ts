@@ -22,6 +22,7 @@ import {
   missingKeys,
   REPO_PATTERN_MATCH_SQL,
   routingFor,
+  ticketPin,
   type ExclusiveRule,
 } from '../../src/gateway/routing.js';
 import { useTestDatabase } from '../db.js';
@@ -166,6 +167,19 @@ describe('repo rules (ADR-0013 amendment 2026-10-30)', () => {
     expect(routingFor([personalOnly, mac], repo, reqs)).toBeUndefined();
   });
 
+  it('routingFor: a ticket’s own machines; exclusive_to names them while none is online', () => {
+    const pin = ticketPin(['laptop'], new Map([['laptop', 'Work laptop']]));
+    expect(routingFor([laptop, mac], repo, reqs, [], pin)).toBeUndefined();
+    expect(routingFor([mac], repo, reqs, [], pin)).toEqual({
+      missing_capabilities: [],
+      exclusive_to: ['Work laptop'],
+    });
+    // An unknown id shows as itself; no pin (null) is any machine.
+    expect(ticketPin(['gone'], new Map())).toEqual({ ids: ['gone'], names: ['gone'] });
+    expect(ticketPin(null, new Map())).toBeNull();
+    expect(routingFor([mac], repo, reqs, [], null)).toBeUndefined();
+  });
+
   it('two machines holding the same repo exclusively block each other', () => {
     const both: ExclusiveRule[] = [
       ...workExclusive,
@@ -232,11 +246,15 @@ describe('the Queued card’s routing (board view)', () => {
     return machine_id;
   }
 
-  async function card(scope: AccountScope, repo: string): Promise<BoardCard> {
+  async function card(
+    scope: AccountScope,
+    repo: string,
+    allowMachines: string[] | null = null,
+  ): Promise<BoardCard> {
     const t = await db.pool.query<{ id: string }>(
-      `INSERT INTO ticket (account_id, repo, title, workflow_id) VALUES ($1, $2, 'q', 'm1_basic')
-       RETURNING id`,
-      [scope.account_id, repo],
+      `INSERT INTO ticket (account_id, repo, title, workflow_id, repo_allow_machines)
+       VALUES ($1, $2, 'q', 'm1_basic', $3) RETURNING id`,
+      [scope.account_id, repo, allowMachines],
     );
     const board = await loadBoard(db.pool, scope.account_id);
     return board.columns.flatMap((c) => c.cards).find((c) => c.ticket_id === t.rows[0]!.id)!;
@@ -281,6 +299,24 @@ describe('the Queued card’s routing (board view)', () => {
     });
     await db.pool.query(`UPDATE machine SET revoked_at = now() WHERE id = $1`, [laptop]);
     expect((await card(scope, 'github.com/work/app')).routing).toBeUndefined();
+  });
+
+  it('names the ticket’s own machines while none of them is online', async () => {
+    const scope = await newAccount(db.pool);
+    const capable = { ...DEFAULT_INVENTORY.repos[0]!, remote: 'github.com/me/print' };
+    const mac = await machine(scope, 'online', 'github.com/me/print');
+    await ingestInventory(
+      db.pool,
+      { machineId: mac, accountId: scope.account_id },
+      { ...DEFAULT_INVENTORY, repos: [capable] },
+    );
+    const server = await machine(scope, 'offline', 'github.com/me/print');
+    await db.pool.query(`UPDATE machine SET name = 'Server' WHERE id = $1`, [server]);
+    expect((await card(scope, 'github.com/me/print', [server])).routing).toEqual({
+      missing_capabilities: [],
+      exclusive_to: ['Server'],
+    });
+    expect((await card(scope, 'github.com/me/print', [mac])).routing).toBeUndefined();
   });
 
   it('no routing when an online machine can take it', async () => {

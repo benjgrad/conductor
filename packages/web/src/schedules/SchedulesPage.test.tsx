@@ -41,11 +41,7 @@ describe('Schedules page (UXR-83 FR-2)', () => {
     expect(tab.getAttribute('href')).toBe('#/schedules');
     fireEvent.click(tab);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
-    // The whole App re-renders on the hash change; under a loaded gate that can take longer than
-    // findByRole's 1 s default.
-    expect(
-      await screen.findByRole('region', { name: 'Schedules' }, { timeout: 5000 }),
-    ).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Schedules' })).toBeTruthy();
   });
 
   it('rows: name, repo, kind, the rule in words, next run, last run and the skip', async () => {

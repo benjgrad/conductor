@@ -89,7 +89,7 @@ const quarantine = asksForQuarantine(process.argv, process.env)
 const pkg = (
   name: string,
   include: string[],
-  extra: { testTimeout?: number; hookTimeout?: number } = {},
+  extra: { testTimeout?: number; hookTimeout?: number; setupFiles?: string[] } = {},
 ) => {
   const root = `packages/${name}`;
   const quarantined = new Set(forPackage(flaky, name));
@@ -129,7 +129,11 @@ export default defineConfig({
       // jsdom renders of the whole App take 2–5 s each when a full run loads the CPUs, so the 5 s
       // default fails whichever one lands last (quick-actions, HelpPage, App.mobile): a longer
       // per-test timeout.
-      ...pkg('web', ['src/**/*.test.{ts,tsx}'], { testTimeout: 15_000 }),
+      // The same load makes testing-library's 1 s findBy* wait too short: src/test-setup.ts raises it.
+      ...pkg('web', ['src/**/*.test.{ts,tsx}'], {
+        testTimeout: 15_000,
+        setupFiles: ['./src/test-setup.ts'],
+      }),
       {
         extends: true,
         test: {

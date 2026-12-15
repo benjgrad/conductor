@@ -2,6 +2,7 @@ import {
   CreateScheduleRequestSchema,
   ROUTINE_WORKFLOW_ID,
   SCHEDULE_PREVIEW_RUNS,
+  ScheduleSkipReasonSchema,
   UpdateScheduleRequestSchema,
   UuidSchema,
   canonicalRepo,
@@ -26,6 +27,7 @@ import { seedRoutineWorkflow } from '../engine/seed.js';
 import type { Db } from '../main.js';
 import { accountMachines, resolveMachineRefs } from '../machines/resolve.js';
 import { fireSchedule } from './fire.js';
+import { precheckOf } from './precheck.js';
 
 // ADR-0032: recurring tickets. One set of functions behind both the REST routes (/api/schedules)
 // and the MCP tools (list_schedules, save_schedule, delete_schedule, run_schedule_now), always
@@ -104,10 +106,11 @@ export function toScheduleDto(
         ? { id: row.last_ticket_id, status: row.last_ticket_status }
         : null,
     last_skipped_at: iso(row.last_skipped_at),
-    last_skip_reason:
-      row.last_skip_reason === 'previous_run_open' || row.last_skip_reason === 'invalid_schedule'
-        ? row.last_skip_reason
-        : null,
+    last_skip_reason: ScheduleSkipReasonSchema.safeParse(row.last_skip_reason).data ?? null,
+    precheck: precheckOf(row),
+    last_precheck_at: iso(row.last_precheck_at),
+    last_precheck_error: row.last_precheck_error,
+    precheck_failures: row.precheck_failures,
     ...(warnings.length > 0 ? { warnings } : {}),
     created_by: row.created_by,
     created_at: row.created_at.toISOString(),
@@ -251,8 +254,10 @@ export async function createSchedule(
   try {
     const r = await deps.db.query<TicketScheduleRow>(
       'INSERT INTO ticket_schedule (account_id, name, cron, timezone, enabled, title, body, repo, ' +
-        'workflow_id, kind, priority, required_tags, machine_ids, next_run_at, created_by) ' +
-        'VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *',
+        'workflow_id, kind, priority, required_tags, machine_ids, next_run_at, created_by, ' +
+        'precheck) ' +
+        'VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb) ' +
+        'RETURNING *',
       [
         scope.account_id,
         body.name,
@@ -269,6 +274,7 @@ export async function createSchedule(
         machines.ids,
         body.enabled ? nextRunAfter(body.cron, body.timezone, now) : null,
         by,
+        body.precheck === null ? null : JSON.stringify(body.precheck),
       ],
     );
     const row = { ...r.rows[0]!, last_ticket_status: null };
@@ -336,10 +342,16 @@ export async function updateSchedule(
         : ruleChanged || !row.enabled || row.next_run_at === null
           ? nextRunAfter(cron, timezone, now)
           : row.next_run_at;
+      // ADR-0050: a changed pre-check starts over: no dedupe hash, no failures counted.
+      const precheck = patch.precheck === undefined ? precheckOf(row) : patch.precheck;
+      const precheckChanged = JSON.stringify(precheck) !== JSON.stringify(precheckOf(row));
       const u = await tx.query<TicketScheduleRow>(
         'UPDATE ticket_schedule SET name = $2, cron = $3, timezone = $4, enabled = $5, ' +
           'title = $6, body = $7, repo = $8, workflow_id = $9, kind = $10, priority = $11, ' +
-          'required_tags = $12, machine_ids = $13, next_run_at = $14, ' +
+          'required_tags = $12, machine_ids = $13, next_run_at = $14, precheck = $15::jsonb, ' +
+          'precheck_handled_hash = CASE WHEN $16 THEN NULL ELSE precheck_handled_hash END, ' +
+          'precheck_failures = CASE WHEN $16 THEN 0 ELSE precheck_failures END, ' +
+          'last_precheck_error = CASE WHEN $16 THEN NULL ELSE last_precheck_error END, ' +
           // Strictly later than the read value, so `expected_updated_at` always sees an edit.
           "updated_at = greatest(now(), updated_at + interval '1 millisecond') " +
           'WHERE id = $1 RETURNING *',
@@ -358,6 +370,8 @@ export async function updateSchedule(
           patch.required_tags ?? row.required_tags,
           machineIds === undefined ? row.machine_ids : machineIds,
           nextRunAt,
+          precheck === null ? null : JSON.stringify(precheck),
+          precheckChanged,
         ],
       );
       return { ok: true as const, row: u.rows[0]! };

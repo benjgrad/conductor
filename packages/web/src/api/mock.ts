@@ -1668,6 +1668,10 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
             last_ticket: null,
             last_skipped_at: null,
             last_skip_reason: null,
+            precheck: req.precheck,
+            last_precheck_at: null,
+            last_precheck_error: null,
+            precheck_failures: 0,
             created_by: MOCK_ADMIN.email,
             created_at: at,
             updated_at: at,
@@ -1717,6 +1721,10 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
           enabled,
           machine_ids: machineIds,
           next_run_at,
+          ...(patch.precheck !== undefined &&
+          JSON.stringify(patch.precheck) !== JSON.stringify(cur.precheck)
+            ? { precheck: patch.precheck, precheck_failures: 0, last_precheck_error: null }
+            : {}),
           updated_at: bumpedAt(cur.updated_at),
         };
         schedules.set(id, sc);

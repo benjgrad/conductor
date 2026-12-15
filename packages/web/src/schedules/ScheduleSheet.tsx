@@ -2,11 +2,14 @@ import {
   DEFAULT_SCHEDULE_TIMEZONE,
   isValidTimezone,
   nextRuns,
+  PRECHECK_DEFAULT_TIMEOUT,
+  PrecheckSchema,
   SCHEDULE_NAME_MAX,
   SCHEDULE_TITLE_MAX,
   TICKET_KINDS,
   validateSchedule,
   type MachineRow,
+  type Precheck,
   type RepoSuggestion,
   type ScheduleDto,
   type TicketKind,
@@ -71,6 +74,11 @@ interface Draft {
   timezone: string;
   machineIds: string[];
   enabled: boolean;
+  /** ADR-0050: run a command first; the run fires only when it prints something. */
+  precheckOn: boolean;
+  precheckCmd: string;
+  precheckTimeout: string;
+  precheckDedupe: boolean;
 }
 
 export function draftOf(s: ScheduleDto | null): Draft {
@@ -91,6 +99,34 @@ export function draftOf(s: ScheduleDto | null): Draft {
     timezone: s?.timezone ?? defaultTimezone(),
     machineIds: s?.machine_ids ?? [],
     enabled: s?.enabled ?? true,
+    precheckOn: (s?.precheck ?? null) !== null,
+    precheckCmd: s?.precheck?.cmd ?? '',
+    precheckTimeout: s?.precheck?.timeout ?? PRECHECK_DEFAULT_TIMEOUT,
+    precheckDedupe: s?.precheck?.dedupe ?? true,
+  };
+}
+
+/** The draft's pre-check: null when off; an error message when it doesn't parse. */
+export function draftPrecheck(
+  d: Draft,
+): { ok: true; value: Precheck | null } | { ok: false; message: string } {
+  if (!d.precheckOn) return { ok: true, value: null };
+  const p = PrecheckSchema.safeParse({
+    cmd: d.precheckCmd,
+    timeout: d.precheckTimeout.trim(),
+    dedupe: d.precheckDedupe,
+  });
+  if (p.success) return { ok: true, value: p.data };
+  const issue = p.error.issues[0];
+  const field = issue?.path[0];
+  return {
+    ok: false,
+    message:
+      field === 'timeout'
+        ? 'Timeout: a duration up to 2m, like 30s or 1m.'
+        : field === 'cmd'
+          ? 'A pre-check needs a command.'
+          : (issue?.message ?? 'Not a valid pre-check.'),
   };
 }
 
@@ -123,6 +159,8 @@ export function changedFields(
   if (!sameIds(d.machineIds, s.machine_ids ?? [])) {
     out.machines = d.machineIds.length > 0 ? d.machineIds : null;
   }
+  const pc = draftPrecheck(d);
+  if (pc.ok && JSON.stringify(pc.value) !== JSON.stringify(s.precheck)) out.precheck = pc.value;
   return out;
 }
 
@@ -138,7 +176,16 @@ interface ScheduleSheetProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-const FIELD_PATHS = ['name', 'repo', 'cron', 'timezone', 'machines', 'title', 'kind'] as const;
+const FIELD_PATHS = [
+  'name',
+  'repo',
+  'cron',
+  'timezone',
+  'machines',
+  'title',
+  'kind',
+  'precheck',
+] as const;
 type FieldPath = (typeof FIELD_PATHS)[number];
 
 /**
@@ -266,7 +313,7 @@ export function ScheduleSheet({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (d.kind === null || ruleError !== null) return;
+    if (d.kind === null || ruleError !== null || !draftPrecheck(d).ok) return;
     const body = bodyEditor.current?.flush() ?? d.body;
     setBusy(true);
     setError(null);
@@ -285,6 +332,7 @@ export function ScheduleSheet({
               timezone: d.timezone.trim(),
               enabled: d.enabled,
               machines: d.machineIds.length > 0 ? d.machineIds : null,
+              precheck: precheck.ok ? precheck.value : null,
             })
           : await api.saveSchedule(schedule.id, changedFields(schedule, d, body));
       onDirtyChange?.(false);
@@ -323,6 +371,7 @@ export function ScheduleSheet({
     }
   }
 
+  const precheck = draftPrecheck(d);
   const missing = [
     d.name.trim() === '' && 'a name',
     d.repo.trim() === '' && 'a repo',
@@ -330,6 +379,7 @@ export function ScheduleSheet({
     d.title.trim() === '' && 'a title',
     d.picker === 'weekly' && d.days.length === 0 && 'a day of the week',
     ruleError !== null && 'a valid schedule',
+    !precheck.ok && 'a valid pre-check',
   ].filter((m): m is string => m !== false);
   const valid = missing.length === 0;
   const ruleMessage =
@@ -569,6 +619,63 @@ export function ScheduleSheet({
               </label>
             ))}
             {fieldError('machines')}
+          </fieldset>
+
+          <fieldset className="wide sc-precheck">
+            <legend>Pre-check</legend>
+            <label>
+              <input
+                type="checkbox"
+                checked={d.precheckOn}
+                onChange={(e) => set('precheckOn', e.target.checked)}
+              />
+              Run a command first; start an agent only when it prints something
+            </label>
+            {d.precheckOn && (
+              <>
+                <p className="muted sc-hint">
+                  Runs in a shell on one of the machines, with no model. Empty output: the run is
+                  skipped. Output: the ticket is made with it in its body. Fails 3 times in a row:
+                  the run starts anyway.
+                </p>
+                <label className="field-title">
+                  Command
+                  <textarea
+                    className="sc-precheck-cmd"
+                    rows={3}
+                    spellCheck={false}
+                    value={d.precheckCmd}
+                    onChange={(e) => set('precheckCmd', e.target.value)}
+                  />
+                </label>
+                <label>
+                  Timeout{' '}
+                  <input
+                    className="sc-precheck-timeout"
+                    value={d.precheckTimeout}
+                    onChange={(e) => set('precheckTimeout', e.target.value)}
+                    size={6}
+                  />
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={d.precheckDedupe}
+                    onChange={(e) => set('precheckDedupe', e.target.checked)}
+                  />
+                  Skip when it prints the same as the last run’s ticket
+                </label>
+                {!precheck.ok && (
+                  <span className="field-error error" role="alert">
+                    {precheck.message}
+                  </span>
+                )}
+                {schedule?.last_precheck_error && (
+                  <p className="muted">Last pre-check failed: {schedule.last_precheck_error}</p>
+                )}
+              </>
+            )}
+            {fieldError('precheck')}
           </fieldset>
 
           {schedule === null && (

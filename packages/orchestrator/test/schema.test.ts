@@ -41,6 +41,7 @@ import type {
   PushSubscriptionRow,
   RepoChecksRow,
   TicketScheduleRow,
+  SchedulePrecheckRow,
   SessionInsightRow,
   ChangeProposalRow,
   AttachmentRow,
@@ -480,9 +481,29 @@ const ticket_schedule: ColumnSpec<TicketScheduleRow> = {
   last_ticket_id: col('uuid', NULL),
   last_skipped_at: col('timestamptz', NULL),
   last_skip_reason: col(t, NULL),
+  precheck: col('jsonb', NULL),
+  precheck_handled_hash: col(t, NULL),
+  precheck_failures: col('int4', NN),
+  last_precheck_at: col('timestamptz', NULL),
+  last_precheck_error: col(t, NULL),
   created_by: col(t, NULL),
   created_at: col('timestamptz', NN),
   updated_at: col('timestamptz', NN),
+};
+// ADR-0050: schedule pre-checks sent to machines.
+const schedule_precheck: ColumnSpec<SchedulePrecheckRow> = {
+  id: col('uuid', NN),
+  account_id: col('uuid', NN),
+  schedule_id: col('uuid', NN),
+  scheduled_for: col('timestamptz', NN),
+  machine_id: col(t, NN),
+  command_id: col('uuid', NN),
+  timeout_ms: col('int4', NN),
+  status: col(t, NN),
+  exit_code: col('int4', NULL),
+  error: col(t, NULL),
+  created_at: col('timestamptz', NN),
+  finished_at: col('timestamptz', NULL),
 };
 // ADR-0033 P2: analyst jobs and their insights.
 const assistant_job: ColumnSpec<AssistantJobRow> = {
@@ -651,6 +672,7 @@ const SCHEMA: Schema = {
   oauth_token,
   repo_checks,
   ticket_schedule,
+  schedule_precheck,
   assistant_job,
   session_insight,
   ticket_proposal_decision,
@@ -957,6 +979,7 @@ describe('migrations', () => {
           'oauth_token',
           'repo_checks',
           'ticket_schedule',
+          'schedule_precheck',
           'assistant_job',
           'session_insight',
           'ticket_proposal_decision',
@@ -1638,6 +1661,34 @@ describe('schema (migrated test database)', () => {
         [sch.rows[0]!.id, run],
       ),
       '23505',
+    );
+
+    // ADR-0050: a pre-check for the schedule's run; one open per schedule, the skip reasons.
+    const pc = await pool.query<SchedulePrecheckRow>(
+      `INSERT INTO schedule_precheck (account_id, schedule_id, scheduled_for, machine_id,
+         command_id, timeout_ms)
+       VALUES ($1, $2, $3, 'm-rows', gen_random_uuid(), 60000) RETURNING *`,
+      [LOCAL_ACCOUNT_ID, sch.rows[0]!.id, run],
+    );
+    expect(pc.rows[0]).toMatchObject({ status: 'queued', exit_code: null, finished_at: null });
+    await expectPgError(
+      pool.query(
+        `INSERT INTO schedule_precheck (account_id, schedule_id, scheduled_for, machine_id,
+           command_id, timeout_ms)
+         VALUES ($1, $2, $3, 'm-rows', gen_random_uuid(), 60000)`,
+        [LOCAL_ACCOUNT_ID, sch.rows[0]!.id, run],
+      ),
+      '23505',
+    );
+    await pool.query(
+      "UPDATE ticket_schedule SET last_skip_reason = 'precheck_nothing', precheck = $2::jsonb WHERE id = $1",
+      [sch.rows[0]!.id, JSON.stringify({ cmd: 'true', timeout: '60s', dedupe: true })],
+    );
+    await expectPgError(
+      pool.query("UPDATE ticket_schedule SET last_skip_reason = 'bored' WHERE id = $1", [
+        sch.rows[0]!.id,
+      ]),
+      '23514',
     );
 
     // ADR-0033 P2: an analyst job and its insight; one job per idempotency key, one insight per

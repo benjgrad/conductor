@@ -1659,6 +1659,25 @@ describe('/mcp schedule tools', () => {
     const fromB = await call(b.access, 'run_schedule_now', { id });
     expect([fromB.isError, errorOf(fromB).code]).toEqual([true, 'not_found']);
 
+    // ADR-0050: a pre-check is set, listed and removed over MCP.
+    const withPc = await call(a.access, 'save_schedule', {
+      id,
+      precheck: { cmd: 'scripts/pr-comment-sweep.sh', timeout: '30s' },
+    });
+    expect(withPc.body).toMatchObject({
+      precheck: { cmd: 'scripts/pr-comment-sweep.sh', timeout: '30s', dedupe: true },
+      precheck_failures: 0,
+    });
+    const listedPc = (await call(a.access, 'list_schedules', {})).body.schedules as Record<
+      string,
+      unknown
+    >[];
+    expect(listedPc[0]).toMatchObject({ precheck: { cmd: 'scripts/pr-comment-sweep.sh' } });
+    const badPc = await call(a.access, 'save_schedule', { id, precheck: { cmd: '' } });
+    expect([badPc.isError, errorOf(badPc).code]).toEqual([true, 'invalid_input']);
+    const noPc = await call(a.access, 'save_schedule', { id, precheck: null });
+    expect(noPc.body).toMatchObject({ precheck: null });
+
     const paused = await call(a.access, 'save_schedule', { id, enabled: false });
     expect(paused.body).toMatchObject({ enabled: false, next_run_at: null });
     const editB = await call(b.access, 'save_schedule', { id, enabled: true });

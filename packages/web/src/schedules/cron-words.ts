@@ -136,8 +136,40 @@ export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
 export function showSkipped(
   dto: Pick<ScheduleDto, 'last_skip_reason' | 'last_skipped_at' | 'last_run_at'>,
 ): boolean {
-  if (dto.last_skip_reason !== 'previous_run_open' || dto.last_skipped_at === null) return false;
+  return dto.last_skip_reason === 'previous_run_open' && skippedLatest(dto);
+}
+
+/** Whether the last skip is newer than the last run (so it describes the latest due run). */
+function skippedLatest(dto: Pick<ScheduleDto, 'last_skipped_at' | 'last_run_at'>): boolean {
+  if (dto.last_skipped_at === null) return false;
   return dto.last_run_at === null || Date.parse(dto.last_skipped_at) > Date.parse(dto.last_run_at);
+}
+
+/**
+ * Why the latest due run made no ticket, in words; null when it made one (or never ran). ADR-0050
+ * adds the pre-check reasons.
+ */
+export function skipText(
+  dto: Pick<
+    ScheduleDto,
+    'last_skip_reason' | 'last_skipped_at' | 'last_run_at' | 'precheck_failures'
+  >,
+): string | null {
+  if (!skippedLatest(dto)) return null;
+  switch (dto.last_skip_reason) {
+    case 'previous_run_open':
+      return 'Skipped: last run still open';
+    case 'precheck_nothing':
+      return 'Skipped: the pre-check found nothing to do';
+    case 'precheck_unchanged':
+      return 'Skipped: the pre-check found nothing new';
+    case 'precheck_failed':
+      return `Skipped: the pre-check failed (${dto.precheck_failures} in a row)`;
+    case 'precheck_no_machine':
+      return `Skipped: no machine could run the pre-check (${dto.precheck_failures} in a row)`;
+    default:
+      return null;
+  }
 }
 
 /** "in 5 min", "in 3 h", "in 2 d" (rounded down; "now" under a minute). */

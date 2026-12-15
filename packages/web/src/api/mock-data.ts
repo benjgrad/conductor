@@ -1577,6 +1577,10 @@ export function mockSchedules(now: Date): ScheduleDto[] {
     updated_at: at(-2 * day),
     last_skipped_at: null,
     last_skip_reason: null,
+    precheck: null,
+    last_precheck_at: null,
+    last_precheck_error: null,
+    precheck_failures: 0,
   } as const;
   const sweep = runs('0 9 * * 1-5', 'America/Toronto');
   const monthly = runs('0 10 1 * *', 'Europe/London');
@@ -1600,6 +1604,8 @@ export function mockSchedules(now: Date): ScheduleDto[] {
       last_ticket: { id: SEED_IDS.running.ticket, status: 'in_progress' },
       last_skipped_at: at(-60 * 60_000),
       last_skip_reason: 'previous_run_open',
+      precheck: { cmd: 'scripts/pr-comment-sweep.sh', timeout: '60s', dedupe: true },
+      last_precheck_at: at(-day),
     },
     {
       ...base,

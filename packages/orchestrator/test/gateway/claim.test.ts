@@ -17,6 +17,7 @@ import { InMemoryBoardBus } from '../../src/contracts.js';
 import type { OutboxRow, SessionRow } from '../../src/db/types.js';
 import { moveTicket, pauseTicket, resumeTicket } from '../../src/api/ticket-lifecycle.js';
 import { createEngineService } from '../../src/engine/index.js';
+import { reopenSession } from '../../src/engine/reopen.js';
 import { claimWork } from '../../src/gateway/claim.js';
 import { ingestInventory } from '../../src/gateway/inventory.js';
 import { RequiredCaps } from '../../src/gateway/routing.js';
@@ -310,6 +311,77 @@ describe('claimWork repo rules (ADR-0013 amendment 2026-10-30)', () => {
     const m = await machine(mine, [repo('/src/w', WORK)]);
     const t = await ticket(mine, WORK);
     expect(await claimed(m)).toBe(t);
+  });
+
+  it('a ticket with its own machines (repo_allow_machines) goes only to those', async () => {
+    const scope = await newAccount(db.pool);
+    const a = await machine(scope, [repo('/src/w', WORK)]);
+    const b = await machine(scope, [repo('/src/w', WORK)]);
+    const t = await ticket(scope, WORK);
+    await db.pool.query('UPDATE ticket SET repo_allow_machines = $2 WHERE id = $1', [t, [b]]);
+    expect(await claimed(a)).toBeNull();
+    expect(await claimed(b)).toBe(t);
+  });
+
+  /** A ticket claimed by `on`, its session ended `done` with a Claude conversation. */
+  async function finishedOn(scope: AccountScope, on: string) {
+    const t = await ticket(scope, WORK);
+    expect(await claimed(on)).toBe(t);
+    const s = await db.pool.query<SessionRow>(
+      `UPDATE session SET status = 'done', claude_session_id = 'claude-1'
+        WHERE ticket_id = $1 RETURNING *`,
+      [t],
+    );
+    await db.pool.query(`UPDATE ticket SET status = 'done' WHERE id = $1`, [t]);
+    return { t, old: s.rows[0]! };
+  }
+
+  it('a reopen stays on its machine while the rules still allow it (ADR-0008 branch pin)', async () => {
+    const scope = await newAccount(db.pool);
+    const mac = await machine(scope, [repo('/src/w', WORK)]);
+    const server = await machine(scope, [repo('/src/w', WORK)]);
+    const { t, old } = await finishedOn(scope, mac);
+    expect((await reopenSession(db.pool, old.id, 'again')).status).toBe('reopened');
+    expect(await claimed(server)).toBeNull();
+    expect(await claimed(mac)).toBe(t);
+  });
+
+  // Ticket ffc96327, the cause found for 66ac866d: a reopen carries its branch, and the branch
+  // pin ran it only on the machine it last ran on. Once another machine holds the repo
+  // exclusively, that pin and the exclusive rule left the reopened ticket to nobody, forever. The
+  // reopen now moves: a new branch and a new Claude conversation, claimed by the holder.
+  it('a reopen whose machine the rules no longer allow moves to an allowed machine', async () => {
+    const scope = await newAccount(db.pool);
+    const mac = await machine(scope, [repo('/src/w', WORK)]);
+    const server = await machine(scope, [repo('/src/w', WORK)]);
+    const { t, old } = await finishedOn(scope, mac);
+    await rules(server, null, [WORK]);
+    const res = await reopenSession(db.pool, old.id, 'Move to the server');
+    expect(res.status).toBe('reopened');
+    if (res.status !== 'reopened') return;
+    expect(await claimed(mac)).toBeNull();
+    expect(await claimed(server)).toBe(t);
+    const fresh = await db.pool.query<SessionRow>('SELECT * FROM session WHERE id = $1', [
+      res.sessionId,
+    ]);
+    expect(fresh.rows[0]).toMatchObject({ machine_id: server, claude_session_id: null });
+    expect(fresh.rows[0]!.branch).not.toBe(old.branch);
+    const ev = await db.pool.query<{ payload: { moved_from_machine?: string } }>(
+      "SELECT payload FROM event WHERE session_id = $1 AND type = 'operator.reopen'",
+      [res.sessionId],
+    );
+    expect(ev.rows[0]!.payload.moved_from_machine).toBe(mac);
+  });
+
+  it('a reopen moves off a machine the ticket’s own machines leave out', async () => {
+    const scope = await newAccount(db.pool);
+    const mac = await machine(scope, [repo('/src/w', WORK)]);
+    const server = await machine(scope, [repo('/src/w', WORK)]);
+    const { t, old } = await finishedOn(scope, mac);
+    await db.pool.query('UPDATE ticket SET repo_allow_machines = $2 WHERE id = $1', [t, [server]]);
+    expect((await reopenSession(db.pool, old.id, 'again')).status).toBe('reopened');
+    expect(await claimed(mac)).toBeNull();
+    expect(await claimed(server)).toBe(t);
   });
 
   it('empty rules behave as before', async () => {

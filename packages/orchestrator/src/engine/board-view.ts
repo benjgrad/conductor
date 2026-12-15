@@ -13,6 +13,7 @@ import {
   loadRoutingFleet,
   requiredCaps,
   routingFor,
+  ticketPin,
   type RequiredCaps,
   type RoutingFleet,
 } from '../gateway/routing.js';
@@ -93,6 +94,8 @@ export interface RoutingTicket {
   kind: TicketKind | null;
   workflow_id: string;
   workflow_version: number | null;
+  /** The ticket's own machines (null / absent = any). */
+  repo_allow_machines?: string[] | null;
 }
 
 /** Open machine_alert rows per session (all sessions, or only `sessionIds`), oldest first. */
@@ -231,8 +234,14 @@ export class MachineCardFields {
       fleet = loadRoutingFleet(this.q, ticket.account_id);
       this.machines.set(ticket.account_id, fleet);
     }
-    const { online, exclusive } = await fleet;
-    return routingFor(online, ticket.repo, reqs, exclusive);
+    const { online, exclusive, names } = await fleet;
+    return routingFor(
+      online,
+      ticket.repo,
+      reqs,
+      exclusive,
+      ticketPin(ticket.repo_allow_machines, names),
+    );
   }
 }
 

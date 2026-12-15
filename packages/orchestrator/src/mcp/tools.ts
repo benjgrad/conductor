@@ -34,6 +34,7 @@ import {
   requirementsOfContext,
   requirementsProgress,
   UuidSchema,
+  UpdateMachineRequestSchema,
 } from '@conductor/shared';
 import { afterRepoChecksChangedSafe } from '../api/check-config.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -59,7 +60,9 @@ import {
   type ProposalFailure,
 } from '../advisor/proposals.js';
 import { WINDOW_DEFAULT_DAYS, WINDOW_MAX_DAYS } from '../advisor/queries.js';
-import { listMachineRows } from '../api/machines.js';
+import { listMachineRows, updateMachine } from '../api/machines.js';
+import { loadExclusiveRules } from '../gateway/routing.js';
+import { machineNames, resolveMachineRef } from '../machines/resolve.js';
 import { provideAnswer, sendOperatorMessage } from '../api/messages.js';
 import { loadBoard, loadWorkflowDetail } from '../api/queries.js';
 import {
@@ -602,7 +605,7 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
       title: 'List machines',
       description:
         'The account’s machines that run agents: name, online status, last heartbeat, running ' +
-        'and maximum sessions, and some of the repos each can work on.',
+        'and maximum sessions, some of the repos each can work on, and its repo rules.',
       inputSchema: {},
       annotations: readOnly,
     },
@@ -633,10 +636,87 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
             max_sessions: m.max_sessions,
             repo_count: m.repo_count,
             repos: (byMachine.get(m.id) ?? []).slice(0, MACHINE_REPOS_MAX),
+            repo_allow: m.repo_allow,
+            repo_exclusive: m.repo_exclusive,
           })),
       });
     },
   );
+
+  // ADR-0013 amendment 2026-10-30: a machine's repo rules, the Machines drawer's fields.
+  register(
+    'get_machine_repo_rules',
+    {
+      title: 'Get a machine’s repo rules',
+      description:
+        'A machine’s repo_allow (repos it may take; null = any), repo_exclusive (repos only it ' +
+        'may take) and what other machines hold exclusively.',
+      inputSchema: { machine: z.string().min(1).max(200) },
+      annotations: readOnly,
+    },
+    async ({ machine }) => {
+      const r = await resolveMachineRef(db, accountId, machine);
+      if (!r.ok) return fail('not_found', `${r.message}. Try list_machines.`);
+      return ok(await repoRulesOf(r.machine.id, r.machine.name));
+    },
+  );
+
+  register(
+    'set_machine_repo_rules',
+    {
+      title: 'Set a machine’s repo rules',
+      description:
+        'Replace a machine’s (id or name) repo_exclusive and/or repo_allow: host/org/repo or ' +
+        'host/org/* patterns. Ask the user first.',
+      inputSchema: {
+        machine: z.string().min(1).max(200),
+        repo_exclusive: z.array(z.string()).optional(),
+        repo_allow: z.array(z.string()).nullable().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ machine, repo_exclusive, repo_allow }) => {
+      if (repo_exclusive === undefined && repo_allow === undefined) {
+        return fail('bad_request', 'Give repo_exclusive, repo_allow or both.');
+      }
+      // The drawer's validation (UpdateMachineRequestSchema): the same patterns, cap and dedupe.
+      const parsed = UpdateMachineRequestSchema.safeParse({
+        ...(repo_exclusive !== undefined ? { repo_exclusive } : {}),
+        ...(repo_allow !== undefined ? { repo_allow } : {}),
+      });
+      if (!parsed.success) {
+        return fail(
+          'bad_request',
+          parsed.error.issues
+            .map((i) => `${pathString(i.path) || 'input'}: ${i.message}`)
+            .join('; '),
+        );
+      }
+      const r = await resolveMachineRef(db, accountId, machine);
+      if (!r.ok) return fail('not_found', `${r.message}. Try list_machines.`);
+      const res = await updateMachine(db, accountId, r.machine.id, parsed.data);
+      if ('conflict' in res) return fail('conflict', res.conflict);
+      if (!res.updated) return fail('not_found', `No machine ${machine} in this account.`);
+      return ok({ ok: true, ...(await repoRulesOf(r.machine.id, r.machine.name)) });
+    },
+  );
+
+  /** One machine's repo rules and the other machines' exclusive patterns. */
+  const repoRulesOf = async (id: string, name: string) => {
+    const m = await db.query<{ repo_allow: string[] | null; repo_exclusive: string[] }>(
+      'SELECT repo_allow, repo_exclusive FROM machine WHERE id = $1 AND account_id = $2',
+      [id, accountId],
+    );
+    const row = m.rows[0]!;
+    const others = (await loadExclusiveRules(db, accountId)).filter((x) => x.machineId !== id);
+    return {
+      id,
+      name,
+      repo_allow: row.repo_allow,
+      repo_exclusive: row.repo_exclusive,
+      exclusive_elsewhere: others.map((x) => ({ machine: x.name, repo_exclusive: x.patterns })),
+    };
+  };
 
   /** The ticket's open agent-proposed repo-checks changes, as `check_proposals` (none: {}). */
   const checkProposalsOf = async (ticketId: string) => {
@@ -650,6 +730,16 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
       : { check_proposals: r.proposals.map((p) => ({ id: p.id, title: p.title })) };
   };
 
+  /** The ticket's own machines (`repo_allow_machines`) as `[{id, name}]`; null = any machine. */
+  const ticketMachinesOf = async (ticketId: string) => {
+    const r = await db.query<{ repo_allow_machines: string[] | null }>(
+      'SELECT repo_allow_machines FROM ticket WHERE id = $1',
+      [ticketId],
+    );
+    const ids = r.rows[0]?.repo_allow_machines ?? null;
+    return ids === null ? null : await machineNames(db, accountId, ids);
+  };
+
   register(
     'get_ticket',
     {
@@ -657,7 +747,7 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
       description:
         'One ticket: waiting_on (read it, not status), status_line, status_report, the open ' +
         'question (input_request_id), the transitions the user can take, recent moves, the PR, ' +
-        'the base, the body, and a cursor for wait_for_updates.',
+        'the base, its machines, the body, and a cursor for wait_for_updates.',
       inputSchema: { ticket: z.string().max(64).describe('Ticket id or its first 8 characters') },
       annotations: readOnly,
     },
@@ -684,6 +774,7 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
           kind: row.kind,
           base: ticketBaseOf(row.base),
           base_ref: null,
+          machines: await ticketMachinesOf(t.id),
           // 06 §Backlog: a backlog ticket has no session, so it is always this path.
           column: backlog ? BACKLOG_COLUMN_ID : 'queued',
           status: row.status,
@@ -743,6 +834,7 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
         kind: d.card.kind,
         base: d.card.base,
         base_ref: d.card.base_ref,
+        machines: await ticketMachinesOf(t.id),
         column: d.card.column,
         state,
         status: ticketStatus === 'cancelled' ? 'cancelled' : d.card.status,
@@ -962,6 +1054,11 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
         workflow_id: z.string().min(1).max(100).optional(),
         // 06 §Backlog: true creates it in the Backlog (move_ticket's description says what that is).
         backlog: z.boolean().optional(),
+        machines: z
+          .array(z.string().min(1).max(200))
+          .max(10)
+          .optional()
+          .describe('Machine ids or names that may work on it; default any'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },

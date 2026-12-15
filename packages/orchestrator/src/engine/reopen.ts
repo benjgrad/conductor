@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   CHECK_CONFIG_KEY,
+  MACHINE_LOST_CONTEXT_KEY,
+  PAUSED_CONTEXT_KEY,
   sessionBranch,
   toBoardCard,
   type BoardSseEvent,
@@ -13,6 +15,7 @@ import { insertBoardEvents } from '../contracts.js';
 import { withTransaction } from '../db/index.js';
 import type { SessionRow } from '../db/types.js';
 import { LEASE_INTERVAL } from '../gateway/claim.js';
+import { machineMayTake } from '../gateway/routing.js';
 import type { Db } from '../main.js';
 import { cardView, withMachineFields } from './board-view.js';
 import { reopenVersion } from './repin.js';
@@ -26,6 +29,9 @@ import { readSession, splitStep, TICKET_SELECT, type TicketCardRow } from './row
 // pin in claim.ts) and its `session.assigned` enters the workflow's start state, resuming the
 // Claude conversation with the text as prompt (apply's onAssigned + §Pending answer). No outbox
 // row is written here: the first command comes from the claim, through the usual path.
+//
+// A reopen whose old machine may no longer take the ticket (the repo rules changed: a pinned
+// machine list, another machine's `repo_exclusive`) moves instead of waiting for it: see below.
 //
 // M2-T34: a reopen re-pins the ticket to the newest version of its workflow (`reopenVersion`,
 // repin.ts), so a fix to the workflow reaches the tickets Ben sends back, not only new ones.
@@ -85,6 +91,22 @@ export async function reopenSession(
     }
 
     const sessionId = randomUUID();
+    // The machine the ADR-0008 branch pin would wait for (the latest earlier session on the same
+    // branch that ran somewhere). When the repo rules no longer let it take the ticket (a pinned
+    // machine list, another machine's `repo_exclusive`, its own `repo_allow`, a revoke), the pin
+    // would leave the ticket in Queued forever: the reopen moves instead, starting a new branch
+    // and a new Claude conversation on whichever allowed machine claims it, with the earlier
+    // state results still in its context. Work only on the old machine's branch stays there.
+    const branch = old.branch ?? sessionBranch(ticket, old.id);
+    const ranOn = await tx.query<{ machine_id: string }>(
+      `SELECT machine_id FROM session
+        WHERE ticket_id = $1 AND machine_id IS NOT NULL
+          AND (id = $2 OR branch = $3)
+        ORDER BY (id = $2) DESC, created_at DESC, id DESC LIMIT 1`,
+      [ticket.id, old.id, branch],
+    );
+    const pinnedTo = ranOn.rows[0]?.machine_id ?? null;
+    const move = pinnedTo !== null && !(await machineMayTake(tx, ticket, pinnedTo));
     const version = await reopenVersion(
       tx,
       ticket.account_id,
@@ -109,15 +131,22 @@ export async function reopenSession(
         ticket.id,
         old.workflow_id,
         version,
-        old.branch ?? sessionBranch(ticket, old.id),
-        old.claude_session_id,
+        move ? sessionBranch(ticket, sessionId) : branch,
+        move ? null : old.claude_session_id,
         JSON.stringify(pending),
         // ADR-0009: never carry a review step (a session that ended mid-review); the reopened
         // session starts at def.start and resumes the worker's Claude session, never a reviewer's.
         // ADR-0037 P1: nor a watch (the reopened session arms its own on entering a watched state),
         // nor a gate waiting for a check-config fix (`gate.retry` belongs to that visit only).
-        JSON.stringify(withoutCheckConfig(withoutWatch(splitStep(old.context).context))),
-        JSON.stringify(old.claude_spend_totals),
+        // A move also drops the machine-lost and pause marks: both pin to the old machine.
+        JSON.stringify(
+          withoutKeys(
+            withoutCheckConfig(withoutWatch(splitStep(old.context).context)),
+            move ? [MACHINE_LOST_CONTEXT_KEY, PAUSED_CONTEXT_KEY] : [],
+          ),
+        ),
+        // A new conversation's spend starts from nothing (the totals are per Claude session).
+        JSON.stringify(move ? {} : old.claude_spend_totals),
         // ADR-0037 P6: `once` is per ticket, so a reopen keeps what already pushed.
         old.notified_transitions ?? [],
       ],
@@ -145,6 +174,7 @@ export async function reopenSession(
           text,
           reopened_from: oldSessionId,
           actor,
+          ...(move ? { moved_from_machine: pinnedTo } : {}),
           ...(version !== old.workflow_version
             ? { workflow_version: { from: old.workflow_version, to: version } }
             : {}),
@@ -186,6 +216,13 @@ export async function reopenSession(
       attachmentNames: linked.map((a) => a.name),
     } as const;
   });
+}
+
+function withoutKeys<T extends Record<string, unknown>>(context: T, keys: readonly string[]): T {
+  if (!keys.some((k) => k in context)) return context;
+  const rest = { ...context };
+  for (const k of keys) delete rest[k];
+  return rest;
 }
 
 function withoutCheckConfig<T extends Record<string, unknown>>(context: T): T {

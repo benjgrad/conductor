@@ -72,6 +72,30 @@ describe('CreateTicketForm (ADR-0010, ADR-0011)', () => {
     expect(box.checked).toBe(false);
   });
 
+  it('machines: none checked sends nothing; a checked machine is sent by id', async () => {
+    const { sent, state, submit } = await setup();
+    const summary = await screen.findByText(/^Machines:/);
+    expect(summary.textContent).toBe('Machines: any');
+    fireEvent.click(screen.getByRole('radio', { name: 'Work' }));
+    fireEvent.click(submit);
+    await waitFor(() => expect(state.created).toBe(true));
+    expect(sent[0]).not.toHaveProperty('machines');
+
+    state.created = false;
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'Print it on the server' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: 'Work' }));
+    const box = within(screen.getByRole('group', { name: /Only these machines/ })).getAllByRole(
+      'checkbox',
+    )[0]!;
+    fireEvent.click(box);
+    expect(summary.textContent).not.toBe('Machines: any');
+    fireEvent.click(submit);
+    await waitFor(() => expect(state.created).toBe(true));
+    expect(sent[1]).toEqual(expect.objectContaining({ machines: [expect.any(String)] }));
+  });
+
   it("can't submit without a Work / Personal choice", async () => {
     const { sent, submit } = await setup();
     const radios = screen.getAllByRole<HTMLInputElement>('radio');

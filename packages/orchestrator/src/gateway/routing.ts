@@ -145,32 +145,51 @@ export function cannotTake(
   };
 }
 
+/** A ticket's own machines (`ticket.repo_allow_machines`): their ids and display names. */
+export interface TicketPin {
+  ids: readonly string[];
+  names: readonly string[];
+}
+
 /**
  * A Queued card's `routing`: undefined when some online machine can take it. The repo rules go
- * first: only the online machines they allow are considered. Among those, the repo when none has
- * it, and the capabilities the closest machine lacks (fewest missing; among those with the repo
- * when any has it); with no machine, every requirement. `exclusive_to` names the machines whose
- * `repo_exclusive` claims the repo when none of them may take it now (offline); `excluded_by_rule`
- * says some online machine's own `repo_allow` leaves it out. When the rules allow no online
- * machine, only those two are reported (`missing_capabilities: []`).
+ * first: only the online machines they allow are considered (and, for a ticket with its own
+ * machines, `pin`, only those). Among those, the repo when none has it, and the capabilities the
+ * closest machine lacks (fewest missing; among those with the repo when any has it); with no
+ * machine, every requirement. `exclusive_to` names the only machines that may take it when none of
+ * them may take it now (offline): the ticket's own machines, else the machines whose
+ * `repo_exclusive` claims the repo; `excluded_by_rule` says some online machine's own
+ * `repo_allow` leaves it out. When the rules allow no online machine, only those two are reported
+ * (`missing_capabilities: []`).
  */
 export function routingFor(
   machines: readonly MachineFacts[],
   ticketRepo: string,
   reqs: readonly CapabilityRequirement[],
   exclusive: readonly ExclusiveRule[] = [],
+  pin: TicketPin | null = null,
 ): BoardCardRouting | undefined {
   const allowed = machines.filter(
-    (m) => Object.keys(ruleReasons(m, ticketRepo, exclusive)).length === 0,
+    (m) =>
+      Object.keys(ruleReasons(m, ticketRepo, exclusive)).length === 0 &&
+      (pin === null || pin.ids.includes(m.id)),
   );
   const base = poolRouting(allowed, ticketRepo, reqs);
   if (base === undefined) return undefined;
   const holders = exclusiveHolders(exclusive, null, ticketRepo);
+  // Who alone may take it, when none of them can now: the ticket's own machines (none of them is
+  // online and allowed), else the repo's exclusive holders (none of them is).
+  const only =
+    pin !== null
+      ? allowed.length === 0
+        ? pin.names
+        : []
+      : holders.length > 0 && !holders.some((h) => allowed.some((m) => m.id === h.machineId))
+        ? holders.map((h) => h.name)
+        : [];
   const rules: Pick<BoardCardRouting, 'excluded_by_rule' | 'exclusive_to'> = {
     ...(machines.some((m) => excludedByAllow(m, ticketRepo)) ? { excluded_by_rule: true } : {}),
-    ...(holders.length > 0 && !holders.some((h) => allowed.some((m) => m.id === h.machineId))
-      ? { exclusive_to: holders.map((h) => h.name) }
-      : {}),
+    ...(only.length > 0 ? { exclusive_to: [...only] } : {}),
   };
   // The rules alone keep it waiting: what the excluded machines lack is beside the point.
   if (allowed.length === 0 && Object.keys(rules).length > 0) {
@@ -227,17 +246,61 @@ export async function loadExclusiveRules(
   return r.rows.map((x) => ({ machineId: x.id, name: x.name, patterns: x.repo_exclusive }));
 }
 
-/** What `routingFor` needs for an account: its online machines and its exclusive rules. */
+/**
+ * What `routingFor` needs for an account: its online machines, its exclusive rules and the display
+ * names of all its machines (for a ticket's own machines, `TicketPin`).
+ */
 export interface RoutingFleet {
   online: MachineFacts[];
   exclusive: ExclusiveRule[];
+  names: ReadonlyMap<string, string>;
 }
 
 export async function loadRoutingFleet(q: Queryable, accountId: string): Promise<RoutingFleet> {
+  const n = await q.query<{ id: string; name: string }>(
+    'SELECT id, COALESCE(name, hostname) AS name FROM machine WHERE account_id = $1',
+    [accountId],
+  );
   return {
     online: await loadOnlineMachines(q, accountId),
     exclusive: await loadExclusiveRules(q, accountId),
+    names: new Map(n.rows.map((r) => [r.id, r.name])),
   };
+}
+
+/** A ticket's `TicketPin` from its `repo_allow_machines` (null = any machine). */
+export function ticketPin(
+  allow: readonly string[] | null | undefined,
+  names: ReadonlyMap<string, string>,
+): TicketPin | null {
+  if (allow === null || allow === undefined) return null;
+  return { ids: allow, names: allow.map((id) => names.get(id) ?? id) };
+}
+
+/**
+ * Whether the repo rules let `machineId` take a ticket at all: it is an unrevoked machine of the
+ * ticket's account, in the ticket's own machines (when it has some), its own `repo_allow` matches
+ * the repo, and no other unrevoked machine holds the repo exclusively. The claim's rules without
+ * the online / capability / repo-checkout ones: a reopen uses it to tell whether the machine its
+ * branch pin would wait for may ever take the ticket again.
+ */
+export async function machineMayTake(
+  q: Queryable,
+  ticket: { account_id: string; repo: string; repo_allow_machines: readonly string[] | null },
+  machineId: string,
+): Promise<boolean> {
+  if (ticket.repo_allow_machines !== null && !ticket.repo_allow_machines.includes(machineId)) {
+    return false;
+  }
+  const m = await q.query<{ repo_allow: string[] | null }>(
+    'SELECT repo_allow FROM machine WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL',
+    [machineId, ticket.account_id],
+  );
+  const row = m.rows[0];
+  if (!row) return false;
+  if (excludedByAllow({ repoAllow: row.repo_allow }, ticket.repo)) return false;
+  const exclusive = await loadExclusiveRules(q, ticket.account_id);
+  return exclusiveHolders(exclusive, machineId, ticket.repo).length === 0;
 }
 
 /** Routing facts of the given machines (in that order). */

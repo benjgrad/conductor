@@ -1726,6 +1726,25 @@ button.link {
   align-items: center;
   gap: var(--space-2);
 }
+/* The machines that may work on it: collapsed to "Machines: any" until opened. */
+.create-ticket .machine-choice summary {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+.create-ticket .machine-choice fieldset {
+  border: 0;
+  padding: var(--space-1) 0 0;
+  margin: 0;
+}
+.create-ticket .machine-choice legend {
+  font-size: var(--text-sm);
+}
+.create-ticket .machine-choice label {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
 /* ADR-0039 (B3): the ticket's Base, laid out like the Repo field; a custom ref adds two inputs. */
 .base-field {
   display: flex;

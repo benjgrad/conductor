@@ -20,6 +20,7 @@ import {
   type OkResponse,
 } from '@conductor/shared';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
+import type { z } from 'zod';
 import { rateLimitRouteConfig } from '../auth/throttle.js';
 import type { Queryable } from '../contracts.js';
 import { withTransaction } from '../db/index.js';
@@ -335,6 +336,56 @@ async function loadMachineDetail(
   };
 }
 
+/**
+ * PATCH /api/machines/:id and MCP `set_machine_repo_rules`: rename, repo rules (ADR-0013
+ * amendment 2026-10-30) and the skip-permissions default. The account's machines are locked for
+ * the exclusive-conflict check, so two updates can't both claim the same pattern.
+ * TD-199: only identical exclusive patterns conflict; overlapping ones (`org/*` and `org/app` on
+ * two machines) are accepted and leave those tickets to nobody.
+ */
+export async function updateMachine(
+  db: Db,
+  accountId: string,
+  id: string,
+  body: z.output<typeof UpdateMachineRequestSchema>,
+): Promise<{ updated: boolean } | { conflict: string }> {
+  return withTransaction(db, async (tx) => {
+    const others = await tx.query<{ id: string; name: string; repo_exclusive: string[] }>(
+      `SELECT id, COALESCE(name, hostname) AS name, repo_exclusive FROM machine
+        WHERE account_id = $1 AND revoked_at IS NULL ORDER BY id FOR UPDATE`,
+      [accountId],
+    );
+    if (body.repo_exclusive !== undefined) {
+      for (const o of others.rows) {
+        if (o.id === id) continue;
+        const theirs = new Set(o.repo_exclusive.map((p) => p.toLowerCase()));
+        const clash = body.repo_exclusive.find((p) => theirs.has(p.toLowerCase()));
+        if (clash !== undefined) return { conflict: `${clash} is already exclusive to ${o.name}` };
+      }
+    }
+    const res = await tx.query(
+      `UPDATE machine SET name = CASE WHEN $3 THEN $4 ELSE name END,
+              repo_allow = CASE WHEN $5 THEN $6::text[] ELSE repo_allow END,
+              repo_exclusive = CASE WHEN $7 THEN $8::text[] ELSE repo_exclusive END,
+              skip_permissions_default = COALESCE($9::boolean, skip_permissions_default),
+              updated_at = now()
+        WHERE id = $1 AND account_id = $2`,
+      [
+        id,
+        accountId,
+        body.name !== undefined,
+        body.name ?? null,
+        body.repo_allow !== undefined,
+        body.repo_allow ?? null,
+        body.repo_exclusive !== undefined,
+        body.repo_exclusive ?? [],
+        body.skip_permissions_default ?? null,
+      ],
+    );
+    return { updated: res.rowCount !== 0 };
+  });
+}
+
 export const registerMachineRoutes: FastifyPluginAsync<MachineRoutesOptions> = (app, opts) => {
   const { db, sockets, installUrl, servedVersion } = opts;
   const notFound = (id: string) => `machine ${id} not found`;
@@ -380,11 +431,8 @@ export const registerMachineRoutes: FastifyPluginAsync<MachineRoutesOptions> = (
     return loadMachineDetail(db, m, servedVersion, installUrl(req));
   });
 
-  // Rename, repo rules (ADR-0013 amendment 2026-10-30) and the skip-permissions default (ADR-0039;
-  // any member of the account, U-### in the ADR: no role check yet). The machines of the account are locked
-  // for the exclusive-conflict check, so two PATCHes can't both claim the same pattern.
-  // TD-199: only identical exclusive patterns conflict; overlapping ones (`org/*` and `org/app` on
-  // two machines) are accepted and leave those tickets to nobody.
+  // Rename, repo rules and the skip-permissions default (`updateMachine`; ADR-0039: any member of
+  // the account, no role check yet).
   // TD: no routing fan-out on a rule change (see MachineCardFields): Queued cards show the new
   // routing on their next card event or board load.
   app.patch<IdParams>(API_PATHS.machine(':id'), async (req, reply) => {
@@ -392,42 +440,7 @@ export const registerMachineRoutes: FastifyPluginAsync<MachineRoutesOptions> = (
     if (!body) return reply;
     const accountId = req.auth!.scope.account_id;
     const id = req.params.id;
-    const outcome = await withTransaction(db, async (tx) => {
-      const others = await tx.query<{ id: string; name: string; repo_exclusive: string[] }>(
-        `SELECT id, COALESCE(name, hostname) AS name, repo_exclusive FROM machine
-          WHERE account_id = $1 AND revoked_at IS NULL ORDER BY id FOR UPDATE`,
-        [accountId],
-      );
-      if (body.repo_exclusive !== undefined) {
-        for (const o of others.rows) {
-          if (o.id === id) continue;
-          const theirs = new Set(o.repo_exclusive.map((p) => p.toLowerCase()));
-          const clash = body.repo_exclusive.find((p) => theirs.has(p.toLowerCase()));
-          if (clash !== undefined)
-            return { conflict: `${clash} is already exclusive to ${o.name}` };
-        }
-      }
-      const res = await tx.query(
-        `UPDATE machine SET name = CASE WHEN $3 THEN $4 ELSE name END,
-                repo_allow = CASE WHEN $5 THEN $6::text[] ELSE repo_allow END,
-                repo_exclusive = CASE WHEN $7 THEN $8::text[] ELSE repo_exclusive END,
-                skip_permissions_default = COALESCE($9::boolean, skip_permissions_default),
-                updated_at = now()
-          WHERE id = $1 AND account_id = $2`,
-        [
-          id,
-          accountId,
-          body.name !== undefined,
-          body.name ?? null,
-          body.repo_allow !== undefined,
-          body.repo_allow ?? null,
-          body.repo_exclusive !== undefined,
-          body.repo_exclusive ?? [],
-          body.skip_permissions_default ?? null,
-        ],
-      );
-      return { updated: res.rowCount !== 0 };
-    });
+    const outcome = await updateMachine(db, accountId, id, body);
     if ('conflict' in outcome) return sendError(reply, 409, 'conflict', outcome.conflict);
     const m = outcome.updated ? await loadMachine(db, accountId, id) : null;
     if (!m) return sendError(reply, 404, 'not_found', notFound(id));

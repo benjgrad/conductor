@@ -100,16 +100,16 @@ describe('a server-paged Done column', () => {
     expect(pageCalls).toHaveLength(0);
 
     // The loaded cards ran out: the next page is fetched.
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Show 25 more (70 left)' }));
-    });
+    await act(() =>
+      Promise.resolve(
+        fireEvent.click(screen.getByRole('button', { name: 'Show 25 more (70 left)' })),
+      ),
+    );
     await waitFor(() => expect(titles()).toHaveLength(75));
     expect(pageCalls).toHaveLength(1);
 
     while (more()) {
-      await act(async () => {
-        fireEvent.click(more()!);
-      });
+      await act(() => Promise.resolve(fireEvent.click(more()!)));
     }
     await waitFor(() => expect(titles()).toHaveLength(120));
     expect(titles()).toEqual(done.map((c) => c.title));

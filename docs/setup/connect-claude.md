@@ -46,7 +46,7 @@ Connectors added on claude.ai also show up in Claude Desktop for the same Claude
 | `set_repo_checks` | Give a repo its own checks (e.g. `cd m-one && npm ci && npm run build`); they replace the workflow's build and test for that repo |
 | `clear_repo_checks` | Go back to the workflow's checks for a repo |
 | `list_schedules` | Your recurring jobs: when each runs next, its last run's ticket, and why a run was skipped |
-| `save_schedule` | Create or edit a recurring job: a cron (`0 9 * * 1-5` = weekdays at 09:00) and timezone, the ticket's title, instructions and repo, and the machines it runs on (e.g. your work laptop, for its skills and plugins). `enabled: false` pauses it |
+| `save_schedule` | Create or edit a recurring job: a cron (`0 9 * * 1-5` = weekdays at 09:00) and timezone, the ticket's title, instructions and repo, and the machines it runs on (e.g. your work laptop, for its skills and plugins), and an optional `precheck`: a command run first, so the job starts only when it prints something to do. `enabled: false` pauses it |
 | `delete_schedule` | Remove a recurring job (its past tickets stay) |
 | `run_schedule_now` | Run a recurring job now, without moving its next run |
 | `get_workflow` | The workflow: its states and transitions, one state in full, or (`full`) the whole definition |

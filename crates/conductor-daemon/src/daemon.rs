@@ -260,6 +260,9 @@ struct AgentProc {
     nudged: bool,
     /// ADR-0035: background jobs the CLI last reported running (`background_tasks_changed`).
     background_tasks: u32,
+    /// ADR-0050: the Claude account hit a usage limit; `usage_limited` was sent and no turn of
+    /// this process is nudged or reported as outcome-less (the engine pauses and kills it).
+    usage_limited: bool,
     /// ADR-0021: its last turn ended (`turn_end`) and no new one was started since. With
     /// `ask_pending` it is parked, which doesn't hold up an update.
     turn_over: bool,
@@ -1968,6 +1971,7 @@ impl Core {
                 nudged: false,
                 turn_over: false,
                 background_tasks: 0,
+                usage_limited: false,
                 last_output: String::new(),
                 stderr_tail: String::new(),
                 exited: false,
@@ -2274,6 +2278,11 @@ impl Core {
                     }
                 } else if a.ask_pending {
                     // Parked: nothing to do.
+                } else if a.usage_limited {
+                    // ADR-0050: the turn failed on the usage limit. A nudge would fail the same
+                    // way; the engine pauses the session (and kills this process) instead.
+                    let text = "conductor: turn ended on the Claude usage limit; not nudging";
+                    self.send_output(st, sid, token, "debug", text);
                 } else if a.background_tasks > 0 {
                     // ADR-0035: the agent left jobs running and ended its turn to wait for them.
                     // Not an outcome-less turn: the CLI starts a turn of its own when a job
@@ -2290,6 +2299,35 @@ impl Core {
                 }
             }
             DriverEvent::BackgroundTasks { running } => a.background_tasks = *running,
+            DriverEvent::UsageLimited {
+                resets_at_s,
+                limit_type,
+                message,
+            } => {
+                // Once per process: the rate_limit_event and the error result both report it.
+                if a.usage_limited {
+                    return;
+                }
+                a.usage_limited = true;
+                let resets_at = resets_at_s.and_then(|s| u64::try_from(s).ok()).map(|s| {
+                    crate::claude::outcome_server::iso_string(UNIX_EPOCH + Duration::from_secs(s))
+                });
+                let text = match &resets_at {
+                    Some(t) => format!("conductor: Claude usage limit reached; it resets at {t}"),
+                    None => "conductor: Claude usage limit reached; reset time unknown".to_string(),
+                };
+                self.send_output(st, sid, token, "debug", &text);
+                self.emit(
+                    st,
+                    sid,
+                    token,
+                    json!({ "kind": "usage_limited", "data": {
+                        "resets_at": resets_at,
+                        "limit_type": limit_type,
+                        "message": message,
+                    } }),
+                );
+            }
             DriverEvent::Exit { code, signal } => {
                 a.exited = true;
                 if let Some(t) = a.end_timer.take() {

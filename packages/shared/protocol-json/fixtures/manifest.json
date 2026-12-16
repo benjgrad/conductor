@@ -721,6 +721,13 @@
     "array": false
   },
   {
+    "file": "SESSION_EVENT_FIXTURES.usage_limited.json",
+    "export": "SESSION_EVENT_FIXTURES",
+    "key": "usage_limited",
+    "schema": "SessionEventPayload",
+    "array": false
+  },
+  {
     "file": "SESSION_EVENT_MESSAGE_FIXTURES.action_result.json",
     "export": "SESSION_EVENT_MESSAGE_FIXTURES",
     "key": "action_result",
@@ -794,6 +801,13 @@
     "file": "SESSION_EVENT_MESSAGE_FIXTURES.started.json",
     "export": "SESSION_EVENT_MESSAGE_FIXTURES",
     "key": "started",
+    "schema": "DaemonToOrchestrator",
+    "array": false
+  },
+  {
+    "file": "SESSION_EVENT_MESSAGE_FIXTURES.usage_limited.json",
+    "export": "SESSION_EVENT_MESSAGE_FIXTURES",
+    "key": "usage_limited",
     "schema": "DaemonToOrchestrator",
     "array": false
   },

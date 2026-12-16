@@ -32,7 +32,13 @@ Set it in the schedule editor (**Pre-check**), or with MCP `save_schedule`:
 
 ## Draft rule: PR comments waiting on you
 
-For a "PR comment sweep" schedule. It prints one line for each unresolved review thread on your open PRs whose last comment isn't yours. A new reply changes the line (new comment id and time), so dedupe lets it through. Threads you answered last, or resolved, drop out. It uses the machine's `gh` login (`gh auth status`), and `author:@me` means that login.
+This rule is for a "PR comment sweep" schedule. It prints one sorted line for each of these on your open PRs:
+
+- **an unresolved review thread** whose last comment isn't yours;
+- **a "changes requested" review**: the reviewer's latest review requests changes;
+- **a conversation comment** (the general comments at the bottom of the PR) when the latest one isn't yours. Comments from bots and AI reviewers count too. They aren't filtered out, because some teams rely on their bot comments.
+
+A new comment, or an edit, changes the line (the comment id and its time), so dedupe lets it through. A thread you answered last, or resolved, drops out. A conversation where you commented last drops out too. A "changes requested" review stays listed until the reviewer approves, re-reviews or dismisses it, but dedupe skips it while it is unchanged. The rule uses the machine's `gh` login (check it with `gh auth status`); `author:@me` means that login.
 
 ```sh
 set -eu
@@ -47,26 +53,42 @@ query($q: String!, $endCursor: String) {
         id isResolved
         comments(last: 1) { nodes { id updatedAt author { login } } }
       } }
+      latestReviews(first: 50) { nodes { id state submittedAt author { login } } }
+      comments(last: 1) { nodes { id updatedAt author { login } } }
     } }
   }
-}' --jq '.data.search.nodes[] | .url as $u | .reviewThreads.nodes[]
-  | select(.isResolved | not) | .comments.nodes[0] as $c
-  | select(($c.author.login // "") != "'"$me"'")
-  | "\($u) thread \(.id) last comment \($c.id) at \($c.updatedAt) by \($c.author.login // "ghost")"')
+}' --jq '.data.search.nodes[] | .url as $u
+  | ( .reviewThreads.nodes[] | select(.isResolved | not) | .comments.nodes[0] as $c
+      | select(($c.author.login // "") != "'"$me"'")
+      | "\($u) thread \(.id) last comment \($c.id) at \($c.updatedAt) by \($c.author.login // "ghost")" ),
+    ( .latestReviews.nodes[] | select(.state == "CHANGES_REQUESTED")
+      | "\($u) review \(.id) changes requested at \(.submittedAt) by \(.author.login // "ghost")" ),
+    ( .comments.nodes[] | select((.author.login // "") != "'"$me"'")
+      | "\($u) comment \(.id) at \(.updatedAt) by \(.author.login // "ghost")" )')
 printf '%s\n' "$out" | sort
 ```
 
-A line looks like:
+The lines look like this:
 
 ```
+https://github.com/acme/app/pull/12 comment IC_kw… at 2026-12-14T17:51:53Z by vercel
+https://github.com/acme/app/pull/12 review PRR_kw… changes requested at 2026-12-14T16:40:02Z by reviewer
 https://github.com/acme/app/pull/12 thread PRRT_kw… last comment PRRC_kw… at 2026-12-14T16:02:11Z by reviewer
 ```
 
-The schedule's body then tells the agent what to do with them, for example: *"For each review thread listed under Pre-check findings, read the thread, then fix the code or reply. Don't resolve threads you didn't fix. Ask me if a comment needs a decision."*
+The schedule's body then tells the agent what to do with them. For example: *"For each item under Pre-check findings, read it, then fix the code or reply. Don't resolve threads you didn't fix. Ask me if a comment needs a decision."*
 
-Limits: it reads the first 100 review threads of each PR, and it doesn't see plain PR conversation comments or reviews with no inline comment. Widen it if those matter.
+Limits:
 
-Tested (2026-12-15) against `gh` 2.x: on a public repo's open PRs (91 unresolved threads, paged 10 at a time, the same sorted output on a second run), on the test machine's own open PRs (none unresolved: it printed nothing), and with a bad token (exit 1, `Bad credentials`).
+- It reads the first 100 review threads and the latest 50 reviews of each PR.
+- A bot that edits one status comment on every push (a preview-deploy bot, for example) makes a new line each time, so each edit starts a run.
+
+Tested on 2026-12-16 with `gh` 2.x:
+
+- On a public repo's open PRs it listed 91 threads, 2 "changes requested" reviews and 19 conversation comments. It paged 10 PRs at a time, and a second run gave the same sorted output.
+- On `vercel/next.js` it listed comments by `github-actions`, `vercel` and `chatgpt-codex-connector`, so bots are included.
+- On the test machine's own open PRs it listed one bot comment.
+- With a bad token it exited 1.
 
 ## Slack
 

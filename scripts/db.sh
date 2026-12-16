@@ -7,8 +7,9 @@
 #   scripts/db.sh status   report whether the server is reachable (exit 1 if not)
 #   scripts/db.sh url      print the resolved DATABASE_URL
 #
-# Uses docker-compose when `docker info` succeeds. Otherwise it runs ONE shared Homebrew
-# postgresql@16 cluster (U-020) whose data dir lives outside any worktree:
+# Uses docker-compose when `docker info` succeeds (retried, then falling back to a local
+# postgres when the image pull keeps failing, e.g. Docker Hub 429s in CI). Otherwise it
+# runs ONE shared Homebrew postgresql@16 cluster (U-020) whose data dir lives outside any worktree:
 #   ${CONDUCTOR_PGDATA:-${XDG_DATA_HOME:-~/.local/share}/conductor/pgdata}
 # Every worktree talks to that same cluster; tests isolate themselves by creating their
 # own database (packages/orchestrator/test/db.ts), never by starting another cluster.
@@ -25,7 +26,20 @@ DB_NAME=conductor
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/conductor"
 PGDATA_DIR="${CONDUCTOR_PGDATA:-$DATA_HOME/pgdata}"
 LOCK_DIR="$(dirname "$PGDATA_DIR")/db.lock"
-PG_BIN="${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}"
+# PG_BIN: Homebrew's keg-only postgresql@16 on a Mac, else a Debian/Ubuntu install (GitHub's
+# ubuntu runners ship one under /usr/lib/postgresql), newest version first.
+find_pg_bin() {
+  local d
+  for d in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin \
+    /usr/lib/postgresql/16/bin $(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -rV); do
+    if [[ -x "$d/pg_ctl" ]]; then
+      echo "$d"
+      return
+    fi
+  done
+  echo /opt/homebrew/opt/postgresql@16/bin
+}
+PG_BIN="${PG_BIN:-$(find_pg_bin)}"
 
 load_env() {
   if [[ -z "${DATABASE_URL:-}" ]]; then
@@ -152,11 +166,34 @@ down_local() {
   fi
 }
 
+# Docker Hub rate-limits anonymous pulls (429) and sometimes fails auth, so retry the
+# start with backoff; if it still fails and a local postgres is installed (CI runners),
+# fall back to the shared local cluster rather than failing the gate on the registry.
+up_docker() {
+  local attempt delays=(0 15 45)
+  for attempt in "${!delays[@]}"; do
+    if ((delays[attempt] > 0)); then
+      echo "db.sh: docker start failed; retrying in ${delays[attempt]}s" >&2
+      sleep "${delays[attempt]}"
+    fi
+    if compose up -d --wait; then
+      return
+    fi
+  done
+  if [[ -x "$PG_BIN/pg_ctl" ]]; then
+    echo "db.sh: docker failed ${#delays[@]} times; using the local postgres at $PG_BIN" >&2
+    up_local
+  else
+    echo "db.sh: docker failed ${#delays[@]} times and there is no local postgres to fall back to" >&2
+    exit 1
+  fi
+}
+
 cmd="${1:-}"
 case "$cmd" in
   up)
     if have_docker; then
-      compose up -d --wait
+      up_docker
     else
       up_local
     fi

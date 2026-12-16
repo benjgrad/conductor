@@ -101,7 +101,8 @@ Verified in M1-T13 on Node 22.22 / pnpm 10 (TypeScript 7, vitest 5, vite 8, esli
 
 ```bash
 pnpm i                 # install (never corepack)
-pnpm db:up             # start Postgres 16 on localhost:54329: docker-compose if `docker info` works, else
+pnpm db:up             # start Postgres 16 on localhost:54329: docker-compose if `docker info` works (retried,
+                       #   then a local postgres if the pull keeps failing, e.g. Docker Hub 429s in CI), else
                        #   ONE shared Homebrew postgresql@16 cluster for all worktrees, data in
                        #   ~/.local/share/conductor/pgdata (idempotent, safe to run concurrently)
 pnpm db:down           # stop it for every worktree (data kept; delete the pgdata dir to reset)

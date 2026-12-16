@@ -35,6 +35,9 @@ pub struct ScanCapabilitiesOptions {
     pub claude_user_config: PathBuf,
     /// The `claude` binary (CONDUCTOR_CLAUDE_BIN, else `claude`).
     pub claude_bin: String,
+    /// ADR-0050: the `codex` binary to probe (CONDUCTOR_CODEX_BIN, else `codex`); None = don't
+    /// (Windows, where conductor doesn't run Codex sessions).
+    pub codex_bin: Option<String>,
     /// The scanned repos: each one with a remote contributes its `.claude/skills|agents`.
     pub repos: Vec<InventoryRepo>,
     /// Probe environment (default: this process's); PATH decides which CLIs are found.
@@ -50,6 +53,7 @@ impl ScanCapabilitiesOptions {
             claude_config_dir,
             claude_user_config,
             claude_bin: "claude".into(),
+            codex_bin: None,
             repos: Vec::new(),
             env: None,
             probe_timeout: PROBE_TIMEOUT,
@@ -188,6 +192,25 @@ async fn scan_claude(
     };
     match version {
         Some(version) => vec![Capability::Claude { version }],
+        None => vec![],
+    }
+}
+
+/// ADR-0050: a `codex` capability when `<bin> --version` answers with a version.
+async fn scan_codex(
+    bin: Option<&str>,
+    env: &[(String, String)],
+    timeout: Duration,
+) -> Vec<Capability> {
+    let Some(bin) = bin else {
+        return vec![];
+    };
+    let r = probe(bin, &exec::sv(&["--version"]), env, timeout).await;
+    match (r.code == Some(0))
+        .then(|| cli_version_from(&r.stdout))
+        .flatten()
+    {
+        Some(version) => vec![Capability::Codex { version }],
         None => vec![],
     }
 }
@@ -391,11 +414,17 @@ pub async fn scan_capabilities(opts: &ScanCapabilitiesOptions) -> Vec<Capability
         .env
         .clone()
         .unwrap_or_else(platform::spawn::process_env);
-    let (clis, claude) = tokio::join!(
+    let (clis, claude, codex) = tokio::join!(
         scan_clis(&env, opts.probe_timeout),
         scan_claude(&opts.claude_bin, &env, opts.probe_timeout, &opts.log),
+        scan_codex(opts.codex_bin.as_deref(), &env, opts.probe_timeout),
     );
-    let mut raw: Vec<Raw> = clis.into_iter().chain(claude).map(Raw::Ready).collect();
+    let mut raw: Vec<Raw> = clis
+        .into_iter()
+        .chain(claude)
+        .chain(codex)
+        .map(Raw::Ready)
+        .collect();
     for configured in mcp_names(&opts.claude_config_dir, &opts.claude_user_config) {
         let name = normalize_mcp_name(&configured);
         let configured = (name != configured).then_some(configured);

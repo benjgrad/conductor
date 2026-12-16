@@ -7,7 +7,10 @@
 
 use serde_json::{Map, Value};
 
-use crate::claude::driver::{DriverEvent, OutputStream, Usage};
+use std::time::{Duration, SystemTime};
+
+use crate::claude::driver::{DriverEvent, OutputStream, Usage, UsageStatus, UsageWindow};
+use crate::claude::outcome_server::iso_string;
 
 /// One item parsed from a stdout line.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +142,77 @@ fn string_content(m: &Obj) -> Option<&str> {
     m.get("message")?.get("content")?.as_str()
 }
 
+/// Unix seconds (a JSON number) → ISO 8601, or None when absent / not a sane time.
+pub(crate) fn unix_iso(v: Option<&Value>) -> Option<String> {
+    let secs = v?.as_f64()?;
+    if !secs.is_finite() || secs <= 0.0 || secs > 1.0e11 {
+        return None;
+    }
+    Some(iso_string(
+        SystemTime::UNIX_EPOCH + Duration::from_secs_f64(secs),
+    ))
+}
+
+/// ADR-0050: a `rate_limit_event` → [`DriverEvent::RateLimit`]. `rate_limit_info.status` says
+/// whether requests are refused (`rejected`); `rateLimitType` names the window, `utilization`
+/// (0-1, may exceed 1) its use, `resetsAt` (unix seconds) its reset.
+fn rate_limit_event(m: &Obj) -> Option<DriverEvent> {
+    let info = m.get("rate_limit_info")?.as_object()?;
+    let status = info.get("status").and_then(Value::as_str).unwrap_or("");
+    let resets_at = unix_iso(info.get("resetsAt"));
+    let used_percent = info
+        .get("utilization")
+        .and_then(Value::as_f64)
+        .filter(|u| u.is_finite() && *u >= 0.0)
+        .map(|u| (u * 100.0).min(1000.0));
+    let window_status = match status {
+        "allowed" => UsageStatus::Allowed,
+        "allowed_warning" => UsageStatus::Warning,
+        "rejected" => UsageStatus::Rejected,
+        _ => UsageStatus::Unknown,
+    };
+    let windows = match info.get("rateLimitType").and_then(Value::as_str) {
+        Some(w) if !js_blank(w) => vec![UsageWindow {
+            window: w.chars().take(40).collect(),
+            used_percent,
+            status: window_status,
+            resets_at: resets_at.clone(),
+        }],
+        _ => Vec::new(),
+    };
+    let rejected = status == "rejected";
+    if windows.is_empty() && !rejected {
+        return None;
+    }
+    Some(DriverEvent::RateLimit {
+        windows,
+        rejected,
+        resets_at,
+    })
+}
+
+/// ADR-0050: a failed result whose text says the usage limit was reached (older CLIs print
+/// `Claude AI usage limit reached|<unix seconds>` instead of a rejected rate_limit_event).
+fn usage_limit_result(m: &Obj) -> Option<DriverEvent> {
+    if m.get("is_error") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let text = m.get("result").and_then(Value::as_str)?;
+    let lower = text.to_lowercase();
+    if !lower.contains("usage limit") && !lower.contains("rate limit") {
+        return None;
+    }
+    let resets_at = text
+        .rsplit_once('|')
+        .and_then(|(_, t)| t.trim().parse::<f64>().ok())
+        .and_then(|secs| unix_iso(Some(&Value::from(secs))));
+    Some(DriverEvent::RateLimit {
+        windows: Vec::new(),
+        rejected: true,
+        resets_at,
+    })
+}
+
 /// Parse one stdout line into zero or more items. Never panics.
 pub fn parse_stream_line(line: &str) -> Vec<ParsedLine> {
     if js_blank(line) {
@@ -215,6 +289,9 @@ pub fn parse_stream_line(line: &str) -> Vec<ParsedLine> {
                     },
                 }));
             }
+            if let Some(limit) = usage_limit_result(&m) {
+                out.push(ParsedLine::Event(limit));
+            }
             out.push(ParsedLine::Event(DriverEvent::TurnEnd {
                 is_error: m.get("is_error") == Some(&Value::Bool(true)),
                 subtype: str_of(&m, "subtype").unwrap_or_else(|| "unknown".into()),
@@ -226,7 +303,16 @@ pub fn parse_stream_line(line: &str) -> Vec<ParsedLine> {
             out
         }
 
-        // rate_limit_event, stream_event, tool_progress, …
+        // ADR-0050: the subscription's usage (kept as debug output too).
+        Some("rate_limit_event") => {
+            let mut out = vec![debug(line)];
+            if let Some(e) = rate_limit_event(&m) {
+                out.push(ParsedLine::Event(e));
+            }
+            out
+        }
+
+        // stream_event, tool_progress, …
         _ => vec![debug(line)],
     }
 }
@@ -241,6 +327,78 @@ mod tests {
 
     fn ev(stream: OutputStream, text: &str) -> ParsedLine {
         output(stream, text.to_string())
+    }
+
+    #[test]
+    fn parses_a_rate_limit_event_into_a_usage_window() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1767243600,"rateLimitType":"five_hour","utilization":0.92,"surpassedThreshold":0.9},"uuid":"u","session_id":"s"}"#;
+        let got = parse_stream_line(line);
+        assert_eq!(got[0], debug(line));
+        assert_eq!(
+            got[1],
+            ParsedLine::Event(DriverEvent::RateLimit {
+                windows: vec![UsageWindow {
+                    window: "five_hour".into(),
+                    used_percent: Some(92.0),
+                    status: UsageStatus::Warning,
+                    resets_at: Some("2026-01-01T05:00:00.000Z".into()),
+                }],
+                rejected: false,
+                resets_at: Some("2026-01-01T05:00:00.000Z".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_rejected_rate_limit_event_says_requests_are_refused() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1767243600,"rateLimitType":"seven_day"}}"#;
+        let ParsedLine::Event(DriverEvent::RateLimit {
+            windows, rejected, ..
+        }) = &parse_stream_line(line)[1]
+        else {
+            panic!("no rate limit");
+        };
+        assert!(rejected);
+        assert_eq!(windows[0].status, UsageStatus::Rejected);
+        assert_eq!(windows[0].used_percent, None);
+    }
+
+    #[test]
+    fn a_malformed_rate_limit_event_is_only_debug_output() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":"nope"}"#;
+        assert_eq!(parse_stream_line(line), vec![debug(line)]);
+        let no_type = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#;
+        assert_eq!(parse_stream_line(no_type), vec![debug(no_type)]);
+        let rejected = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#;
+        assert_eq!(
+            parse_stream_line(rejected)[1],
+            ParsedLine::Event(DriverEvent::RateLimit {
+                windows: vec![],
+                rejected: true,
+                resets_at: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_usage_limit_result_reports_the_limit_before_turn_end() {
+        let line = r#"{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|1767243600"}"#;
+        let got = parse_stream_line(line);
+        assert_eq!(
+            got[0],
+            ParsedLine::Event(DriverEvent::RateLimit {
+                windows: vec![],
+                rejected: true,
+                resets_at: Some("2026-01-01T05:00:00.000Z".into()),
+            })
+        );
+        assert!(matches!(
+            got[1],
+            ParsedLine::Event(DriverEvent::TurnEnd { is_error: true, .. })
+        ));
+        // A successful result that merely mentions limits is not one.
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"I hit no usage limit"}"#;
+        assert_eq!(parse_stream_line(ok).len(), 1);
     }
 
     #[test]

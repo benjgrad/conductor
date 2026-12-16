@@ -10,6 +10,7 @@ import { ConditionSchema, ConditionTypeSchema } from '../workflow/schema.js';
 import { AgentTransitionOptionSchema } from '../workflow/transition-rules.js';
 import { McpPolicySchema } from '../workflow/mcp.js';
 import { CapabilitySchema } from '../machines/capabilities.js';
+import { AGENT_RUNTIMES, AgentRuntimeSchema, AgentUsageSchema } from '../agents/runtime.js';
 import { GitShaSchema, PrUrlSchema } from './actions.js';
 import { QuestionOptionsSchema } from './question-options.js';
 import { ProposedChecksSchema } from '../workflow/repo-checks.js';
@@ -106,6 +107,12 @@ export const DAEMON_FEATURE_TRIAGE = 'triage';
  * `memory` and a note in the prompt instead.
  */
 export const DAEMON_FEATURE_MEMORY = 'memory';
+/**
+ * ADR-0050: the daemon can run an agent conversation on OpenAI Codex (`codex app-server`) when
+ * `start_session.agent_runtime` is `codex`, and reports `heartbeat.agent_usage`. Advertised only
+ * when `codex` is installed (macOS / Linux). A machine without it never gets the field.
+ */
+export const DAEMON_FEATURE_CODEX = 'codex';
 /** The `register.features` names conductor knows. */
 export const DAEMON_FEATURES = [
   DAEMON_FEATURE_ASSISTANT_JOB,
@@ -117,7 +124,9 @@ export const DAEMON_FEATURES = [
   DAEMON_FEATURE_RUN_GATE,
   DAEMON_FEATURE_TRIAGE,
   DAEMON_FEATURE_MEMORY,
+  DAEMON_FEATURE_CODEX,
 ] as const;
+
 
 /** M1-T11: a newer connection for the same machine id replaced this one. */
 export const CLOSE_REPLACED = 4000;
@@ -267,6 +276,11 @@ export const HeartbeatPayloadSchema = z.object({
       last_cleanup: CleanupReportSchema.optional(),
     })
     .optional(),
+  /**
+   * ADR-0050: the subscription usage windows each agent runtime last reported on this machine
+   * (from its sessions). Absent = none observed yet, or an older daemon.
+   */
+  agent_usage: z.array(AgentUsageSchema).max(AGENT_RUNTIMES.length).optional(),
 });
 export const HeartbeatMessageSchema = msg('heartbeat', HeartbeatPayloadSchema, machineEnv);
 
@@ -444,7 +458,14 @@ export const SessionEventPayloadSchema = z.discriminatedUnion('kind', [
       }),
     }),
   }),
-  z.object({ kind: z.literal('claude_session_id'), data: z.object({ id: z.string() }) }),
+  /**
+   * The conversation id (a Claude session id, or a Codex thread id: ADR-0050). `runtime`: the
+   * runtime it belongs to; absent = `claude` (an older daemon).
+   */
+  z.object({
+    kind: z.literal('claude_session_id'),
+    data: z.object({ id: z.string(), runtime: AgentRuntimeSchema.optional() }),
+  }),
   /**
    * ADR-0011: `transition` is the name the agent took (absent = `done`, old workflows), `reason`
    * its explanation. The daemon's outcome server already refused one unknown name with a
@@ -485,6 +506,20 @@ export const SessionEventPayloadSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('no_outcome'),
     data: z.object({ last_output: z.string().max(NO_OUTCOME_OUTPUT_CHARS) }),
+  }),
+  /**
+   * ADR-0050: the agent's turn failed because its runtime's subscription usage limit was reached.
+   * The process stays alive and idle (parked, like after ask_user). `alternatives`: the runtimes
+   * this machine could run the state on instead (installed and not known to be limited), best
+   * first. → EngineEvent `agent.rate_limited`.
+   */
+  z.object({
+    kind: z.literal('rate_limited'),
+    data: z.object({
+      runtime: AgentRuntimeSchema,
+      resets_at: IsoDateTimeSchema.nullable(),
+      alternatives: z.array(AgentRuntimeSchema).max(AGENT_RUNTIMES.length),
+    }),
   }),
   /**
    * The Claude process exited. `command_id` is the start_session that spawned it, so a late exit
@@ -960,6 +995,12 @@ export const StartSessionPayloadSchema = z.object({
    * skips it when the lockfiles and the command are unchanged since its last successful run there.
    */
   worktree_setup: z.string().max(2_000).nullable().optional(),
+  /**
+   * ADR-0050: the runtime this agent conversation runs on. Absent = `claude`. Set (to `codex`) only
+   * for a daemon with DAEMON_FEATURE_CODEX; a resume carries the runtime of the conversation it
+   * resumes (`resume_claude_session_id` is then a Codex thread id).
+   */
+  agent_runtime: AgentRuntimeSchema.optional(),
 });
 export const StartSessionMessageSchema = msg(
   'start_session',

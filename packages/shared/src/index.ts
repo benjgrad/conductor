@@ -55,6 +55,7 @@ export * from './engine/triage.js';
 export * from './engine/requirements.js';
 export * from './engine/fixtures.js';
 export * from './protocol/ws.js';
+export * from './agents/runtime.js';
 export * from './protocol/question-options.js';
 export * from './protocol/actions.js';
 export * from './protocol/commands.js';

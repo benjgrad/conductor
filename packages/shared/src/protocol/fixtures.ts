@@ -109,7 +109,10 @@ export const SESSION_EVENT_FIXTURES: {
       port_range: { base: 41000, count: 10 },
     },
   },
-  claude_session_id: { kind: 'claude_session_id', data: { id: FIXTURE_IDS.claudeSession } },
+  claude_session_id: {
+    kind: 'claude_session_id',
+    data: { id: FIXTURE_IDS.claudeSession, runtime: 'claude' },
+  },
   complete_state: { kind: 'complete_state', data: { result: { summary: 'added endpoint' } } },
   ask_user: { kind: 'ask_user', data: { question: 'Which DB should I target?' } },
   exit: { kind: 'exit', data: { command_id: FIXTURE_IDS.command, code: 0, signal: null } },
@@ -143,6 +146,10 @@ export const SESSION_EVENT_FIXTURES: {
   no_outcome: {
     kind: 'no_outcome',
     data: { last_output: 'I think the endpoint works now.' },
+  },
+  rate_limited: {
+    kind: 'rate_limited',
+    data: { runtime: 'claude', resets_at: '2026-01-01T05:00:00.000Z', alternatives: ['codex'] },
   },
   action_result: {
     kind: 'action_result',
@@ -206,6 +213,7 @@ export const SESSION_EVENT_MESSAGE_FIXTURES: Record<SessionEventKind, DaemonToOr
   heartbeat: sessionEvent('heartbeat', 18),
   no_outcome: sessionEvent('no_outcome', 19),
   action_result: sessionEvent('action_result', 20),
+  rate_limited: sessionEvent('rate_limited', 23),
 };
 
 export const DAEMON_FIXTURES: {
@@ -251,6 +259,20 @@ export const DAEMON_FIXTURES: {
         low: false,
         last_cleanup: { at: TS, trigger: 'scheduled', removed: 12, kept: 3, freed_mb: 14_336 },
       },
+      agent_usage: [
+        {
+          runtime: 'claude',
+          windows: [
+            {
+              window: 'five_hour',
+              used_percent: 92,
+              status: 'warning',
+              resets_at: '2026-01-01T05:00:00.000Z',
+            },
+          ],
+          observed_at: TS,
+        },
+      ],
     },
   },
   inventory: {
@@ -437,6 +459,7 @@ export const ORCHESTRATOR_FIXTURES: {
       resume_claude_session_id: null,
       max_budget_usd: 2,
       env: {},
+      agent_runtime: 'codex',
     },
   },
   run_cmd: {

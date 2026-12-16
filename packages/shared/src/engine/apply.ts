@@ -6,6 +6,16 @@ import {
   type SessionStatus,
   type TicketStatus,
 } from '../domain.js';
+import {
+  AGENT_CONVERSATIONS_KEY,
+  AGENT_CONVERSATIONS_MAX,
+  AGENT_RUNTIME_AVOID_KEY,
+  AGENT_RUNTIME_LABELS,
+  RATE_LIMIT_AVOID_DEFAULT_MS,
+  RATE_LIMIT_SWITCHES_MAX,
+  type AgentRuntime,
+  type AgentRuntimeAvoid,
+} from '../agents/runtime.js';
 import { evaluateGuard } from '../workflow/guards.js';
 import { resolveMcpPolicy } from '../workflow/mcp.js';
 import { stateTitle } from '../workflow/conductor.js';
@@ -361,6 +371,7 @@ function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
     case 'session.started':
       return onStarted(st, e.command_id);
     case 'agent.claude_session_id':
+      rememberConversation(st, e.claude_session_id, e.runtime);
       // ADR-0020 §2: the QA's conversation is its own, never the worker's.
       if (isQaState(st.state)) {
         st.s.context = patchQa(st.s.context, { claude_session_id: e.claude_session_id });
@@ -373,6 +384,8 @@ function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
       }
       st.s.claude_session_id = e.claude_session_id;
       return null;
+    case 'agent.rate_limited':
+      return onRateLimited(st, e);
     case 'agent.complete_state':
       return onComplete(st, e);
     case 'agent.ask_user':
@@ -1158,6 +1171,100 @@ function exitHow(e: Extract<EngineEvent, { type: 'agent.exited' }>): string {
   const clipped =
     line.length > EXIT_STDERR_LINE_CHARS ? `${line.slice(0, EXIT_STDERR_LINE_CHARS - 1)}…` : line;
   return `${how}: ${clipped}`;
+}
+
+// ---------------------------------------------------------------- usage limits (ADR-0050)
+
+/** `retry_counters` key of the usage-limit switches in one visit of `state`. */
+function rateLimitCounterKey(state: string, visit: number): string {
+  return `rate_limit_switch:${state}:${visit}`;
+}
+
+/** "Claude usage limit reached (resets 2026-12-15T18:00:00.000Z)". */
+function rateLimitedWhy(runtime: AgentRuntime, resetsAt: string | null): string {
+  const label = AGENT_RUNTIME_LABELS[runtime];
+  return resetsAt !== null
+    ? `${label} usage limit reached (resets ${resetsAt})`
+    : `${label} usage limit reached (reset time unknown)`;
+}
+
+/** The question when no other runtime can take over a rate-limited turn. */
+export function rateLimitedQuestion(runtime: AgentRuntime, resetsAt: string | null): string {
+  return `${rateLimitedWhy(runtime, resetsAt)}. Answer to resume once it has reset: the agent continues on ${AGENT_RUNTIME_LABELS[runtime]} where it stopped.`;
+}
+
+/** The prompt section a usage-limit restart adds (render.ts `handoff`). */
+export function rateLimitHandoff(from: AgentRuntime, to: AgentRuntime): string {
+  return `This state was started by a ${AGENT_RUNTIME_LABELS[from]} agent that stopped at its usage limit; you are continuing it on ${AGENT_RUNTIME_LABELS[to]} in a fresh conversation. Check \`git status\` and \`git log\` in the worktree for what it already did, keep the useful work, and finish the state.`;
+}
+
+/**
+ * Remember conversation `id`'s runtime (`context.__agent_conversations`) so a resume keeps it.
+ * A Claude conversation is the default and is not recorded.
+ */
+function rememberConversation(st: Step, id: string, runtime: AgentRuntime | undefined): void {
+  if (runtime === undefined || runtime === 'claude') return;
+  const raw = st.s.context[AGENT_CONVERSATIONS_KEY];
+  const map =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? { ...(raw as Record<string, unknown>) }
+      : {};
+  delete map[id];
+  map[id] = runtime;
+  const keys = Object.keys(map);
+  for (const k of keys.slice(0, Math.max(0, keys.length - AGENT_CONVERSATIONS_MAX))) delete map[k];
+  st.s.context = { ...st.s.context, [AGENT_CONVERSATIONS_KEY]: map as JsonObject };
+}
+
+/**
+ * ADR-0050 §Reassign: the worker's turn failed on `runtime`'s usage limit (the process is parked).
+ * With an alternative runtime, fewer than RATE_LIMIT_SWITCHES_MAX switches in this visit and the
+ * worker's own conversation (not a QA or triage one): end the process, forget the conversation and
+ * start the state again as a fresh conversation (the full prompt plus a hand-off section), with the
+ * avoid marker steering routing (`chooseAgentRuntime`) to the alternative. Otherwise outcome
+ * `ask_user` with the reset time; the answer resumes the parked conversation on `runtime`.
+ */
+function onRateLimited(
+  st: Step,
+  e: Extract<EngineEvent, { type: 'agent.rate_limited' }>,
+): ApplyIgnoreReason | null {
+  const state = st.state;
+  const name = st.stateName;
+  if (state?.type !== 'agent' || name === null) return 'unexpected_event';
+  if (!AGENT_ACTIVE.has(st.s.status)) return 'wrong_status';
+  const s = st.s;
+  const to = e.alternatives.find((r) => r !== e.runtime);
+  const key = rateLimitCounterKey(name, s.state_visits[name] ?? 1);
+  const taken = s.retry_counters[key] ?? 0;
+  if (
+    to === undefined ||
+    taken >= RATE_LIMIT_SWITCHES_MAX ||
+    isQaState(state) ||
+    isTriageState(state) ||
+    s.machine_id === null
+  ) {
+    return onAskUser(st, rateLimitedQuestion(e.runtime, e.resets_at));
+  }
+  s.retry_counters = { ...s.retry_counters, [key]: taken + 1 };
+  releaseAgent(st, `${AGENT_RUNTIME_LABELS[e.runtime]} usage limit reached`);
+  const old = s.claude_session_id;
+  s.claude_session_id = null;
+  if (old !== null) conversationReset(st, old, 'rate_limited');
+  const until =
+    e.resets_at !== null && Date.parse(e.resets_at) > st.now.getTime()
+      ? new Date(Date.parse(e.resets_at)).toISOString()
+      : new Date(st.now.getTime() + RATE_LIMIT_AVOID_DEFAULT_MS).toISOString();
+  const avoid: AgentRuntimeAvoid = { runtime: e.runtime, until };
+  s.context = { ...s.context, [AGENT_RUNTIME_AVOID_KEY]: avoid };
+  const answer = s.pending_answer?.answer ?? null;
+  st.emit(
+    startSession(st, name, state, {
+      attachment: null,
+      answer,
+      handoff: rateLimitHandoff(e.runtime, to),
+    }),
+  );
+  return null;
 }
 
 /**
@@ -2178,6 +2285,7 @@ function handleStep(
     case 'agent.claude_session_id':
       // The reviewer's conversation, kept apart from the worker's (never resumed into it).
       if (r.phase !== 'review') return 'unexpected_event';
+      rememberConversation(st, e.claude_session_id, e.runtime);
       r.claude_session_id = e.claude_session_id;
       return null;
     case 'spend.reported':
@@ -2198,6 +2306,12 @@ function handleStep(
         'the reviewer called ask_user instead of reporting a verdict',
         true,
       );
+      return null;
+    case 'agent.rate_limited':
+      // ADR-0050: a reviewer is never moved to another runtime; a human decides.
+      if (r.phase !== 'review') return 'unexpected_event';
+      if (!AGENT_ACTIVE.has(s.status)) return 'wrong_status';
+      reviewNoVerdict(st, spec, r, rateLimitedWhy(e.runtime, e.resets_at), false);
       return null;
     case 'agent.no_outcome':
       // The daemon has already nudged this reviewer once (U-028).
@@ -4450,6 +4564,8 @@ function startSession(
     answer: string | null;
     verbatim?: boolean;
     feedback?: ReviewFeedback | null;
+    /** ADR-0050: a usage-limit restart's hand-off section (fresh conversations only). */
+    handoff?: string | null;
   },
 ): Extract<Effect, { type: 'start_session' }> {
   const resume = st.s.claude_session_id;
@@ -4473,6 +4589,7 @@ function startSession(
           feedback: p.feedback ?? null,
           sentBack: sentBackFor(st.def, st.s.context, name),
           transitions,
+          handoff: p.handoff ?? null,
         });
   return {
     type: 'start_session',

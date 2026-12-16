@@ -127,6 +127,7 @@ fn sample_sessions() -> BTreeMap<String, PersistedSession> {
                     pid: Some(4242),
                     claude_session_id: Some(CLAUDE_ID.into()),
                     started_at: Some(1_793_095_872_000),
+                    runtime: None,
                 })),
             ),
         ),

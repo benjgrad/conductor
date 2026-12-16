@@ -56,6 +56,11 @@ export interface RenderPromptInput {
    * done" section (old versions).
    */
   transitions?: readonly AgentTransitionOption[] | null;
+  /**
+   * ADR-0050: a usage-limit restart on another runtime: what the earlier agent was and that its
+   * work may already be in the worktree ("## Hand-off").
+   */
+  handoff?: string | null;
 }
 
 /** Placeholders a literal prompt may use. */
@@ -125,6 +130,8 @@ export function renderPrompt(input: RenderPromptInput): string {
   if (input.answer != null) {
     parts.push(`## Answer from a human\n\n${input.answer}`);
   }
+
+  if (input.handoff != null && input.handoff !== '') parts.push(`## Hand-off\n\n${input.handoff}`);
 
   // Ben, 2026-10-26 (M1b): a work repository is shared with developers who don't use conductor.
   if (snapshot.ticket.kind === 'work') parts.push(WORK_REPOSITORY);

@@ -1,0 +1,10 @@
+{
+  "kind": "rate_limited",
+  "data": {
+    "runtime": "claude",
+    "resets_at": "2026-01-01T05:00:00.000Z",
+    "alternatives": [
+      "codex"
+    ]
+  }
+}

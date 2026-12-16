@@ -40,16 +40,21 @@ export const CapabilitySchema = z.discriminatedUnion('kind', [
   }),
   /** The `claude` CLI (also `machine.claude_code_version`). */
   z.object({ kind: z.literal('claude'), version: z.string() }),
+  /**
+   * The `codex` CLI (OpenAI Codex), a second agent runtime (ADR-0050). Reported only by a daemon
+   * that can run Codex sessions (`codex app-server`, macOS / Linux), key `codex`.
+   */
+  z.object({ kind: z.literal('codex'), version: z.string() }),
 ]);
 export type Capability = z.infer<typeof CapabilitySchema>;
 export type CapabilityKind = Capability['kind'];
 
 const REQUIREMENT_RE = new RegExp(
-  `^(?:claude|cli:${NAME}(?::authed)?|mcp:${NAME}|(?:skill|agent):${NAME}(?:@(.*))?)$`,
+  `^(?:claude|codex|cli:${NAME}(?::authed)?|mcp:${NAME}|(?:skill|agent):${NAME}(?:@(.*))?)$`,
 );
 
 /**
- * Whether `s` is a capability key (the 10-contracts key table): `claude`, `cli:<name>`,
+ * Whether `s` is a capability key (the 10-contracts key table): `claude`, `codex`, `cli:<name>`,
  * `cli:<name>:authed`, `mcp:<name>`, `skill:<name>[@<repo>]`, `agent:<name>[@<repo>]`. A name
  * follows CapabilityNameSchema; `<repo>` is a canonical remote. So `cli:a:b:c` is refused.
  */
@@ -81,6 +86,8 @@ export function capabilityKey(c: Capability): CapabilityRequirement {
       return c.repo === undefined ? `${c.kind}:${c.name}` : `${c.kind}:${c.name}@${c.repo}`;
     case 'claude':
       return 'claude';
+    case 'codex':
+      return 'codex';
   }
 }
 

@@ -144,6 +144,10 @@ pub struct AgentRecord {
     /// ms epoch, the process's start time from `ps lstart` (1 s precision), read at spawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<i64>,
+    /// ADR-0050: `codex` for a `codex app-server` process (the orphan sweep's Codex rule);
+    /// absent = Claude.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
 }
 
 /// R3 (TD-221): the commit a session branch started from, recorded by the daemon when it created

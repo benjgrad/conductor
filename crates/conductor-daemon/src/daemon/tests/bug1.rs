@@ -140,6 +140,7 @@ async fn fr_4_the_pid_and_start_time_of_a_started_process_are_persisted_for_the_
             pid: Some(4242),
             claude_session_id: Some(fake.last().unwrap().opts().claude_session_id.clone()),
             started_at: Some(1_700_000_000_000),
+            runtime: None,
         }))
     );
     c.done().await;
@@ -171,6 +172,7 @@ async fn bug_1b_fr_1_a_process_whose_start_time_cannot_be_read_is_not_tracked_fo
             pid: None,
             claude_session_id: None,
             started_at: None,
+            runtime: None,
         }))
     );
     assert!(logs.lines().contains(&format!(

@@ -13,7 +13,11 @@ import { CapabilitySchema } from '../machines/capabilities.js';
 import { GitShaSchema, PrUrlSchema } from './actions.js';
 import { QuestionOptionsSchema } from './question-options.js';
 import { ProposedChecksSchema } from '../workflow/repo-checks.js';
-import { PRECHECK_CMD_MAX, PRECHECK_OUTPUT_MAX, PRECHECK_TIMEOUT_MAX_MS } from '../api/schedules.js';
+import {
+  PRECHECK_CMD_MAX,
+  PRECHECK_OUTPUT_MAX,
+  PRECHECK_TIMEOUT_MAX_MS,
+} from '../api/schedules.js';
 import {
   AbsolutePathSchema,
   InventoryRepoSchema,
@@ -1343,7 +1347,11 @@ export const PrecheckJobPayloadSchema = z.object({
   }),
 });
 export type PrecheckJobPayload = z.infer<typeof PrecheckJobPayloadSchema>;
-export const PrecheckJobMessageSchema = msg('precheck_job', PrecheckJobPayloadSchema, orchMachineEnv);
+export const PrecheckJobMessageSchema = msg(
+  'precheck_job',
+  PrecheckJobPayloadSchema,
+  orchMachineEnv,
+);
 
 /**
  * ADR-0021 §1 (M2-T18b): the orchestrator serves a newer daemon build than this machine runs.

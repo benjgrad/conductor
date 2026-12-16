@@ -1572,6 +1572,7 @@ export function mockSchedules(now: Date): ScheduleDto[] {
   const base = {
     workflow_id: ROUTINE_WORKFLOW_ID,
     priority: 3,
+    model: null,
     created_by: 'ben@example.com',
     created_at: at(-30 * day),
     updated_at: at(-2 * day),
@@ -1594,6 +1595,7 @@ export function mockSchedules(now: Date): ScheduleDto[] {
       enabled: true,
       title: 'Sweep open PRs',
       body: 'Go through the open PRs on the repo. Rebase the stale ones and list what needs review.',
+      model: 'haiku',
       repo: 'github.com/benjgrad/conductor',
       kind: 'work',
       required_tags: [],

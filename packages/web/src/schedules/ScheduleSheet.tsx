@@ -4,6 +4,8 @@ import {
   nextRuns,
   PRECHECK_DEFAULT_TIMEOUT,
   PrecheckSchema,
+  SCHEDULE_MODEL_MAX,
+  SCHEDULE_MODEL_SUGGESTIONS,
   SCHEDULE_NAME_MAX,
   SCHEDULE_TITLE_MAX,
   TICKET_KINDS,
@@ -73,6 +75,8 @@ interface Draft {
   rawCron: string;
   timezone: string;
   machineIds: string[];
+  /** '' = the default model. */
+  model: string;
   enabled: boolean;
   /** ADR-0050: run a command first; the run fires only when it prints something. */
   precheckOn: boolean;
@@ -98,6 +102,7 @@ export function draftOf(s: ScheduleDto | null): Draft {
     rawCron: s?.cron ?? '0 9 * * 1-5',
     timezone: s?.timezone ?? defaultTimezone(),
     machineIds: s?.machine_ids ?? [],
+    model: s?.model ?? '',
     enabled: s?.enabled ?? true,
     precheckOn: (s?.precheck ?? null) !== null,
     precheckCmd: s?.precheck?.cmd ?? '',
@@ -136,6 +141,12 @@ export function draftCron(d: Draft): string {
   return cronFromPreset({ kind: d.picker, time: d.time, days: d.days, dayOfMonth: d.dayOfMonth });
 }
 
+/** The model to save: blank = null (the default model). */
+export function draftModel(d: Pick<Draft, 'model'>): string | null {
+  const m = d.model.trim();
+  return m === '' ? null : m;
+}
+
 const sameIds = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id) => b.includes(id));
 
@@ -161,6 +172,8 @@ export function changedFields(
   }
   const pc = draftPrecheck(d);
   if (pc.ok && JSON.stringify(pc.value) !== JSON.stringify(s.precheck)) out.precheck = pc.value;
+  const model = draftModel(d);
+  if (model !== s.model) out.model = model;
   return out;
 }
 
@@ -182,6 +195,7 @@ const FIELD_PATHS = [
   'cron',
   'timezone',
   'machines',
+  'model',
   'title',
   'kind',
   'precheck',
@@ -216,6 +230,7 @@ export function ScheduleSheet({
   const headingId = useId();
   const hintId = useId();
   const zonesId = useId();
+  const modelsId = useId();
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const repoTouched = useRef(schedule !== null);
   const zones = useMemo(() => timezoneNames(), []);
@@ -333,6 +348,7 @@ export function ScheduleSheet({
               enabled: d.enabled,
               machines: d.machineIds.length > 0 ? d.machineIds : null,
               precheck: precheck.ok ? precheck.value : null,
+              model: draftModel(d),
             })
           : await api.saveSchedule(schedule.id, changedFields(schedule, d, body));
       onDirtyChange?.(false);
@@ -677,6 +693,27 @@ export function ScheduleSheet({
             )}
             {fieldError('precheck')}
           </fieldset>
+          <label className="sc-model">
+            Model
+            <input
+              value={d.model}
+              list={modelsId}
+              placeholder="Default"
+              maxLength={SCHEDULE_MODEL_MAX}
+              onChange={(e) => set('model', e.target.value)}
+              spellCheck={false}
+              autoCapitalize="off"
+            />
+            <datalist id={modelsId}>
+              {SCHEDULE_MODEL_SUGGESTIONS.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+            <span className="muted sc-hint">
+              Blank: the default. A cheaper model (haiku, sonnet) suits short sweeps.
+            </span>
+            {fieldError('model')}
+          </label>
 
           {schedule === null && (
             <label className="sc-enabled">

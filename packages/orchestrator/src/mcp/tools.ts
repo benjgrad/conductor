@@ -1689,6 +1689,8 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
             'Shell cmd a machine runs first, no model: empty stdout skips the run, output goes in ' +
               'the ticket; dedupe skips repeats. null removes',
           ),
+        // Checked (trimmed, 1–100 chars) by the store; kept bare for the tool-list budget.
+        model: z.string().nullable().optional().describe('Agent model, e.g. haiku; null = default'),
         expected_updated_at: z
           .string()
           .optional()

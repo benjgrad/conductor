@@ -4455,6 +4455,7 @@ function startSession(
   const resume = st.s.claude_session_id;
   // ADR-0011: one list for the prompt's "How to finish" and the daemon's check of the name.
   const transitions = promptTransitions(st.def, name, ticketKind(st.s));
+  const model = st.s.ticket.model ?? state.model;
   // §Pending answer: a resume's prompt is the answer itself. A fresh Claude session (no id yet)
   // has no conversation to resume, and a `goto` into another agent state needs that state's
   // instructions, so both get the full rendered prompt with the answer in it.
@@ -4480,7 +4481,8 @@ function startSession(
     tools: [...(state.tools ?? [])],
     mcp: resolveMcpPolicy(st.def, state),
     resume_claude_session_id: resume,
-    ...(state.model !== undefined ? { model: state.model } : {}),
+    // ADR-0032 amendment: the ticket's model (a schedule's) wins over the state's own.
+    ...(model !== undefined ? { model } : {}),
     ...(state.max_turns !== undefined ? { max_turns: state.max_turns } : {}),
     ...(transitions !== null ? { transitions } : {}),
   };

@@ -27,6 +27,7 @@ const dto = (over: Partial<ScheduleDto> = {}): ScheduleDto => ({
   last_precheck_at: null,
   last_precheck_error: null,
   precheck_failures: 0,
+  model: null,
   created_by: null,
   created_at: '2026-11-01T00:00:00.000Z',
   updated_at: '2026-11-01T00:00:00.000Z',

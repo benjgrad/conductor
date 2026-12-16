@@ -227,6 +227,7 @@ const ticket: ColumnSpec<TicketRow> = {
   agent_id: col('uuid', NULL),
   schedule_id: col('uuid', NULL),
   scheduled_for: col('timestamptz', NULL),
+  model: col('text', NULL),
   created_at: col('timestamptz', NN),
   updated_at: col('timestamptz', NN),
 };
@@ -476,6 +477,7 @@ const ticket_schedule: ColumnSpec<TicketScheduleRow> = {
   priority: col('int4', NN),
   required_tags: col('_text', NN),
   machine_ids: col('_text', NULL),
+  model: col('text', NULL),
   next_run_at: col('timestamptz', NULL),
   last_run_at: col('timestamptz', NULL),
   last_ticket_id: col('uuid', NULL),

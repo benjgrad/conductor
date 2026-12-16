@@ -93,6 +93,8 @@ export const ScheduleDtoSchema = z.object({
   required_tags: z.array(z.string()),
   /** Machine ids each run is pinned to (`ticket.repo_allow_machines`); null = any machine. */
   machine_ids: z.array(z.string()).nullable(),
+  /** The model each run's agent starts on (`ticket.model`); null = the default. */
+  model: z.string().nullable(),
   /** null while disabled. */
   next_run_at: IsoDateTimeSchema.nullable(),
   /** The next SCHEDULE_PREVIEW_RUNS run times ([] while disabled). */
@@ -129,6 +131,20 @@ const machinesField = z
   .nullable()
   .describe('Machine ids or names; null / [] = any machine');
 
+export const SCHEDULE_MODEL_MAX = 100;
+/** Model names the schedule editor suggests; any model id the Claude CLI takes is accepted. */
+export const SCHEDULE_MODEL_SUGGESTIONS = ['haiku', 'sonnet', 'opus'] as const;
+
+const modelField = z
+  .string()
+  .trim()
+  .min(1)
+  .max(SCHEDULE_MODEL_MAX)
+  .nullable()
+  .describe(
+    "Claude model each run's agent starts on (haiku, sonnet, opus or a full id); null = the default",
+  );
+
 /** POST /api/schedules → 201 ScheduleDto. */
 export const CreateScheduleRequestSchema = z.object({
   name: nameField,
@@ -144,6 +160,7 @@ export const CreateScheduleRequestSchema = z.object({
   required_tags: z.array(z.string().min(1).max(100)).max(20).default([]),
   machines: machinesField.default(null),
   precheck: PrecheckSchema.nullable().default(null),
+  model: modelField.default(null),
 });
 export type CreateScheduleRequest = z.input<typeof CreateScheduleRequestSchema>;
 
@@ -164,6 +181,7 @@ export const UpdateScheduleRequestSchema = z.object({
   machines: machinesField.optional(),
   /** null removes the pre-check. */
   precheck: PrecheckSchema.nullable().optional(),
+  model: modelField.optional(),
 });
 export type UpdateScheduleRequest = z.input<typeof UpdateScheduleRequestSchema>;
 

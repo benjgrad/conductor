@@ -3,12 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiRequestError, errorMessage, type ApiClient } from '../api/client.js';
 import { TICKET_KIND_LABELS } from '../components/format.js';
 import { useToast } from '../components/Toast.js';
-import {
-  describeSchedule,
-  formatNextRun,
-  showSkipped,
-  TICKET_STATUS_LABELS,
-} from './cron-words.js';
+import { describeSchedule, formatNextRun, skipText, TICKET_STATUS_LABELS } from './cron-words.js';
 import { ScheduleSheet } from './ScheduleSheet.js';
 import './schedules.css';
 
@@ -219,6 +214,7 @@ interface ScheduleRowProps {
 function ScheduleRow({ row, note, onEdit, onToggle, onRun, onDismiss }: ScheduleRowProps) {
   const busy = note?.kind === 'busy';
   const last = row.last_ticket;
+  const skip = skipText(row);
   return (
     <>
       <tr className={row.enabled ? undefined : 'sc-paused'}>
@@ -261,7 +257,10 @@ function ScheduleRow({ row, note, onEdit, onToggle, onRun, onDismiss }: Schedule
               <span className="visually-hidden"> (open the last run’s ticket)</span>
             </a>
           )}
-          {showSkipped(row) && <p className="sc-skipped">Skipped: last run still open</p>}
+          {skip !== null && <p className="sc-skipped">{skip}</p>}
+          {skip !== null && row.last_precheck_error !== null && (
+            <p className="sc-skipped muted">{row.last_precheck_error}</p>
+          )}
         </td>
         <td className="sc-actions">
           <label className="sc-switch">

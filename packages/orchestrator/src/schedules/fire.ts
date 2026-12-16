@@ -42,7 +42,7 @@ async function lastRunStatus(tx: Queryable, row: TicketScheduleRow): Promise<Tic
 }
 
 /** The first run after `now` (no catch-up); null when it never runs again or no longer parses. */
-function nextAfter(row: TicketScheduleRow, now: Date): Date | null {
+export function nextAfter(row: TicketScheduleRow, now: Date): Date | null {
   try {
     return nextRunAfter(row.cron, row.timezone, now);
   } catch {
@@ -55,6 +55,42 @@ export function runTitle(row: Pick<TicketScheduleRow, 'title' | 'timezone'>, at:
   return `${row.title} · ${formatScheduleTime(at, row.timezone)}`;
 }
 
+/** Whether the schedule's previous run's ticket is still open (a due run would be skipped). */
+export async function previousRunOpen(tx: Queryable, row: TicketScheduleRow): Promise<boolean> {
+  const last = await lastRunStatus(tx, row);
+  return last !== null && OPEN.has(last);
+}
+
+/** ADR-0050: what a pre-check adds to a run's ticket body. */
+export interface RunExtras {
+  /** The pre-check's stdout: what the agent should act on. */
+  findings?: string | undefined;
+  /** Why the run fired without a pre-check (it failed too many times in a row). */
+  failureNote?: string | undefined;
+}
+
+/** A fence longer than any run of backticks in `text`, so the findings can't close it early. */
+function fenceFor(text: string): string {
+  let longest = 0;
+  for (const m of text.matchAll(/`+/g)) longest = Math.max(longest, m[0].length);
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+/** The run's ticket body: the template's, plus the pre-check's findings or failure note. */
+export function runBody(body: string, extras: RunExtras = {}): string {
+  const parts = [body];
+  if (extras.findings !== undefined) {
+    const f = fenceFor(extras.findings);
+    parts.push(
+      `## Pre-check findings\n\nThe schedule's pre-check found this to act on:\n\n${f}\n` +
+        `${extras.findings.replace(/\n+$/, '')}\n${f}`,
+    );
+  }
+  if (extras.failureNote !== undefined)
+    parts.push(`> **Pre-check skipped:** ${extras.failureNote}`);
+  return parts.join('\n\n');
+}
+
 /**
  * Fire one run of `row` (locked by the caller) for `scheduledFor`. `manual`: a run now; it leaves
  * `next_run_at` alone, and with an open previous run it is refused unless `force`.
@@ -64,7 +100,7 @@ export async function fireSchedule(
   row: TicketScheduleRow,
   scheduledFor: Date,
   now: Date,
-  opts: { manual: boolean; force?: boolean },
+  opts: { manual: boolean; force?: boolean } & RunExtras,
 ): Promise<FireResult> {
   const advance = opts.manual ? row.next_run_at : nextAfter(row, now);
   const last = await lastRunStatus(tx, row);
@@ -87,7 +123,7 @@ export async function fireSchedule(
     external_ref: null,
     repo: row.repo,
     title: runTitle(row, scheduledFor),
-    body: row.body,
+    body: runBody(row.body, opts),
     workflow_id: row.workflow_id,
     required_tags: row.required_tags,
     repo_allow_machines: row.machine_ids,

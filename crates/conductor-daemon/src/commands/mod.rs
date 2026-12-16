@@ -7,6 +7,7 @@
 pub mod config;
 pub mod enroll;
 pub mod fake_runner;
+pub mod precheck;
 pub mod process_runner;
 pub mod run;
 pub mod runner;

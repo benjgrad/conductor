@@ -153,7 +153,9 @@ async fn run_registers_and_exits_0_on_sigterm() {
             // ADR-0043: it knows the `triage` tool alias.
             "triage",
             // ADR-0047: its agents can save_memory.
-            "memory"
+            "memory",
+            // ADR-0050: it runs schedule pre-checks.
+            "precheck_job"
         ]),
         "{register}"
     );

@@ -107,6 +107,11 @@ export const OutboxKindSchema = z.enum([
    * `state_entered` effect that carries `notify`; not an Effect, no WS message; target `user:<id>`.
    */
   'push_transition',
+  /**
+   * ADR-0050: a schedule's pre-check (WS `precheck_job`, machine-level: `session_id` null). Not an
+   * engine Effect: written by the schedule sweep (orchestrator/src/schedules/precheck.ts).
+   */
+  'precheck_job',
 ]);
 export type OutboxKind = z.infer<typeof OutboxKindSchema>;
 
@@ -118,6 +123,7 @@ export const NON_EFFECT_OUTBOX_KINDS = [
   'push_needs_input',
   'assistant_job',
   'push_transition',
+  'precheck_job',
 ] as const;
 
 /** The outbox kinds the push dispatcher sends (target `user:<id>`). */

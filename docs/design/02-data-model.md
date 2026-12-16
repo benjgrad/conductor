@@ -439,11 +439,36 @@ The migration's down drops the table.
 | last_run_at | timestamptz null | when the last ticket was created |
 | last_ticket_id | uuid fk ticket null | the last run's ticket (`ON DELETE SET NULL`); a due run is skipped while it is `backlog` / `ready` / `claimed` / `in_progress` |
 | last_skipped_at | timestamptz null | the last due run that made no ticket |
-| last_skip_reason | text null | `CHECK IN ('previous_run_open', 'invalid_schedule')` |
+| last_skip_reason | text null | `CHECK IN ('previous_run_open', 'invalid_schedule', 'precheck_nothing', 'precheck_unchanged', 'precheck_failed', 'precheck_no_machine')` (the last four: [ADR-0050](../adr/0050-schedule-prechecks.md), migration `1764900000000_schedule-precheck`) |
+| precheck | jsonb null | ADR-0050: `{cmd, timeout, dedupe}` (`PrecheckSchema`); null = no pre-check, the schedule fires as ADR-0032 says |
+| precheck_handled_hash | text null | ADR-0050: sha256 of the findings that made the last ticket (`dedupe` skips the same findings); cleared when a pre-check finds nothing or the pre-check is edited |
+| precheck_failures | int default 0 | ADR-0050: failed pre-checks in a row; at `PRECHECK_FAIL_OPEN_AFTER` (3) the run fires anyway. Reset by a pre-check that works, or an edit of the pre-check |
+| last_precheck_at | timestamptz null | ADR-0050: when the last pre-check was decided |
+| last_precheck_error | text null | ADR-0050: why the last pre-check failed (≤ 500 chars); null after one that worked |
 | created_by | text null | the user's email (`mcp:` prefixed over MCP) |
 | created_at, updated_at | timestamptz | `updated_at` changes on every edit (the PATCH guard `expected_updated_at`), not on runs |
 
 The migration's down drops `ticket_schedule_run_key`, the two `ticket` columns and the table.
+
+### schedule_precheck
+
+[ADR-0050](../adr/0050-schedule-prechecks.md), migration `1764900000000_schedule-precheck` (which also adds outbox kind `precheck_job`, the `ticket_schedule` pre-check columns and the wider `last_skip_reason` CHECK). One pre-check sent to a machine for one run.
+
+| column | type | notes |
+|---|---|---|
+| id | uuid pk | the WS `job_id` |
+| account_id | uuid fk account | |
+| schedule_id | uuid fk ticket_schedule | `ON DELETE CASCADE`; at most one `queued` / `sent` per schedule (partial unique `schedule_precheck_open_key`) |
+| scheduled_for | timestamptz | the run it decides (the schedule's `next_run_at` when sent) |
+| machine_id | text fk machine | where it runs; `ON DELETE CASCADE`; a result from another machine is ignored |
+| command_id | uuid unique | its `outbox` row (kind `precheck_job`, `session_id` null) |
+| timeout_ms | int | the pre-check's timeout; unanswered after it plus 60 s, it fails `expired` |
+| status | text | `queued` → `sent` (accepted ack) → `done` / `failed` (CHECK) |
+| exit_code | int null | the command's exit code, when it ran |
+| error | text null | why it failed (≤ 500 chars) |
+| created_at, finished_at | timestamptz | `created_at` indexed; finished rows are deleted after 7 days |
+
+The migration's down drops the table and the columns, clears the new skip reasons, and rebuilds `outbox_kind` without `precheck_job` (deleting such outbox rows).
 
 ### assistant_job
 

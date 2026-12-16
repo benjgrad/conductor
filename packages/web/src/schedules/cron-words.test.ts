@@ -7,6 +7,7 @@ import {
   ordinal,
   presetFromCron,
   showSkipped,
+  skipText,
   until,
   zoneCity,
 } from './cron-words.js';
@@ -90,6 +91,28 @@ describe('last run', () => {
     ).toBe(false);
     expect(showSkipped({ last_skip_reason: null, last_skipped_at: null, last_run_at: null })).toBe(
       false,
+    );
+  });
+
+  it('says why the latest due run made no ticket, pre-check reasons included (ADR-0050)', () => {
+    const base = { last_skipped_at: at(10), last_run_at: at(9), precheck_failures: 2 };
+    expect(skipText({ ...base, last_skip_reason: 'previous_run_open' })).toBe(
+      'Skipped: last run still open',
+    );
+    expect(skipText({ ...base, last_skip_reason: 'precheck_nothing' })).toBe(
+      'Skipped: the pre-check found nothing to do',
+    );
+    expect(skipText({ ...base, last_skip_reason: 'precheck_unchanged' })).toBe(
+      'Skipped: the pre-check found nothing new',
+    );
+    expect(skipText({ ...base, last_skip_reason: 'precheck_failed' })).toBe(
+      'Skipped: the pre-check failed (2 in a row)',
+    );
+    expect(skipText({ ...base, last_skip_reason: 'precheck_no_machine' })).toContain(
+      'no machine could run the pre-check',
+    );
+    expect(skipText({ ...base, last_skip_reason: 'precheck_nothing', last_run_at: at(11) })).toBe(
+      null,
     );
   });
 

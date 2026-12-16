@@ -645,12 +645,43 @@ export interface TicketScheduleRow {
   /** FK ticket (SET NULL): the last run's ticket. */
   last_ticket_id: string | null;
   last_skipped_at: Date | null;
-  /** `previous_run_open` · `invalid_schedule` (CHECK). */
+  /** `previous_run_open` · `invalid_schedule` · `precheck_*` (CHECK; ADR-0050). */
   last_skip_reason: string | null;
+  /** ADR-0050: `{cmd, timeout, dedupe}` (shared `PrecheckSchema`); null = no pre-check. */
+  precheck: unknown;
+  /** ADR-0050: sha256 of the findings of the last pre-check that made a ticket. */
+  precheck_handled_hash: string | null;
+  /** ADR-0050: failed pre-checks in a row; PRECHECK_FAIL_OPEN_AFTER fires the run anyway. */
+  precheck_failures: number;
+  last_precheck_at: Date | null;
+  /** ADR-0050: why the last pre-check failed; null after one that worked. */
+  last_precheck_error: string | null;
   /** The creating user's email (`mcp:` prefixed over MCP); null when unknown. */
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/** ADR-0050: one schedule pre-check sent to a machine (migration 1764900000000). */
+export interface SchedulePrecheckRow {
+  id: string;
+  /** uuid, FK account. */
+  account_id: string;
+  /** FK ticket_schedule (CASCADE). */
+  schedule_id: string;
+  /** The run it decides (the schedule's `next_run_at` when it was sent). */
+  scheduled_for: Date;
+  /** FK machine (CASCADE): where it runs. */
+  machine_id: string;
+  /** The `precheck_job` command id (unique). */
+  command_id: string;
+  timeout_ms: number;
+  /** `queued` · `sent` · `done` · `failed` (CHECK); at most one queued/sent per schedule. */
+  status: string;
+  exit_code: number | null;
+  error: string | null;
+  created_at: Date;
+  finished_at: Date | null;
 }
 
 /** ADR-0033 P2: one analyst job (migration 1762500000000). */
@@ -896,6 +927,7 @@ export interface Tables {
   oauth_token: OAuthTokenRow;
   repo_checks: RepoChecksRow;
   ticket_schedule: TicketScheduleRow;
+  schedule_precheck: SchedulePrecheckRow;
   assistant_job: AssistantJobRow;
   session_insight: SessionInsightRow;
   ticket_proposal_decision: TicketProposalDecisionRow;

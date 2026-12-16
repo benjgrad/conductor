@@ -34,6 +34,7 @@ mod link;
 mod misc;
 mod orphan_sweep;
 mod permissions;
+mod precheck_job;
 mod reopen_transcript;
 mod run_action;
 mod run_cmd_kill;

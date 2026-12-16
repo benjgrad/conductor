@@ -2654,6 +2654,14 @@ pub enum DaemonToOrchestrator {
         seq: ::std::option::Option<i64>,
         session_id: (),
     },
+    #[serde(rename = "precheck_result")]
+    PrecheckResult {
+        fencing_token: (),
+        msg_id: ::uuid::Uuid,
+        payload: PrecheckResultPayload,
+        seq: i64,
+        session_id: (),
+    },
 }
 ///`EnrollRequest`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
@@ -4585,6 +4593,14 @@ pub enum OrchestratorToDaemon {
         seq: (),
         session_id: (),
     },
+    #[serde(rename = "precheck_job")]
+    PrecheckJob {
+        fencing_token: (),
+        msg_id: ::uuid::Uuid,
+        payload: PrecheckJobPayload,
+        seq: (),
+        session_id: (),
+    },
     #[serde(rename = "update_available")]
     UpdateAvailable {
         fencing_token: (),
@@ -5180,6 +5196,308 @@ impl<'de> ::serde::Deserialize<'de> for PrUrl {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+///`PrecheckJobPayload`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct PrecheckJobPayload {
+    pub cmd: PrecheckJobPayloadCmd,
+    pub command_id: ::uuid::Uuid,
+    pub env: PrecheckJobPayloadEnv,
+    pub job_id: ::uuid::Uuid,
+    pub timeout_ms: ::std::num::NonZeroU64,
+}
+///`PrecheckJobPayloadCmd`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct PrecheckJobPayloadCmd(::std::string::String);
+impl ::std::ops::Deref for PrecheckJobPayloadCmd {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<PrecheckJobPayloadCmd> for ::std::string::String {
+    fn from(value: PrecheckJobPayloadCmd) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for PrecheckJobPayloadCmd {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 4000usize {
+            return Err("longer than 4000 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for PrecheckJobPayloadCmd {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PrecheckJobPayloadCmd {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for PrecheckJobPayloadCmd {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`PrecheckJobPayloadEnv`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct PrecheckJobPayloadEnv {
+    #[serde(
+        rename = "CONDUCTOR_LAST_RUN_AT",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub conductor_last_run_at: ::std::option::Option<::std::string::String>,
+    #[serde(rename = "CONDUCTOR_SCHEDULE_ID")]
+    pub conductor_schedule_id: ::uuid::Uuid,
+    #[serde(rename = "CONDUCTOR_SCHEDULED_FOR")]
+    pub conductor_scheduled_for: ::std::string::String,
+}
+///`PrecheckResultPayload`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum PrecheckResultPayload {
+    Variant0 {
+        command_id: ::uuid::Uuid,
+        duration_ms: i64,
+        exit_code: i64,
+        job_id: ::uuid::Uuid,
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        stderr_tail: ::std::option::Option<PrecheckResultPayloadVariant0StderrTail>,
+        stdout: PrecheckResultPayloadVariant0Stdout,
+    },
+    Variant1 {
+        command_id: ::uuid::Uuid,
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        detail: ::std::option::Option<PrecheckResultPayloadVariant1Detail>,
+        duration_ms: i64,
+        error: PrecheckResultPayloadVariant1Error,
+        job_id: ::uuid::Uuid,
+    },
+}
+///`PrecheckResultPayloadVariant0StderrTail`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct PrecheckResultPayloadVariant0StderrTail(::std::string::String);
+impl ::std::ops::Deref for PrecheckResultPayloadVariant0StderrTail {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<PrecheckResultPayloadVariant0StderrTail> for ::std::string::String {
+    fn from(value: PrecheckResultPayloadVariant0StderrTail) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for PrecheckResultPayloadVariant0StderrTail {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 500usize {
+            return Err("longer than 500 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for PrecheckResultPayloadVariant0StderrTail {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PrecheckResultPayloadVariant0StderrTail {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for PrecheckResultPayloadVariant0StderrTail {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`PrecheckResultPayloadVariant0Stdout`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct PrecheckResultPayloadVariant0Stdout(::std::string::String);
+impl ::std::ops::Deref for PrecheckResultPayloadVariant0Stdout {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<PrecheckResultPayloadVariant0Stdout> for ::std::string::String {
+    fn from(value: PrecheckResultPayloadVariant0Stdout) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for PrecheckResultPayloadVariant0Stdout {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for PrecheckResultPayloadVariant0Stdout {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PrecheckResultPayloadVariant0Stdout {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for PrecheckResultPayloadVariant0Stdout {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`PrecheckResultPayloadVariant1Detail`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct PrecheckResultPayloadVariant1Detail(::std::string::String);
+impl ::std::ops::Deref for PrecheckResultPayloadVariant1Detail {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<PrecheckResultPayloadVariant1Detail> for ::std::string::String {
+    fn from(value: PrecheckResultPayloadVariant1Detail) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for PrecheckResultPayloadVariant1Detail {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 500usize {
+            return Err("longer than 500 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for PrecheckResultPayloadVariant1Detail {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PrecheckResultPayloadVariant1Detail {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for PrecheckResultPayloadVariant1Detail {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`PrecheckResultPayloadVariant1Error`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum PrecheckResultPayloadVariant1Error {
+    #[serde(rename = "timeout")]
+    Timeout,
+    #[serde(rename = "spawn_failed")]
+    SpawnFailed,
+    #[serde(rename = "output_too_large")]
+    OutputTooLarge,
+}
+impl ::std::fmt::Display for PrecheckResultPayloadVariant1Error {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Timeout => f.write_str("timeout"),
+            Self::SpawnFailed => f.write_str("spawn_failed"),
+            Self::OutputTooLarge => f.write_str("output_too_large"),
+        }
+    }
+}
+impl ::std::str::FromStr for PrecheckResultPayloadVariant1Error {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "timeout" => Ok(Self::Timeout),
+            "spawn_failed" => Ok(Self::SpawnFailed),
+            "output_too_large" => Ok(Self::OutputTooLarge),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for PrecheckResultPayloadVariant1Error {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PrecheckResultPayloadVariant1Error {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 ///`ProtocolErrorPayload`
@@ -7074,6 +7392,7 @@ pub const DAEMON_FEATURE_MEMORY: &str = "memory";
 pub const DAEMON_FEATURE_MESSAGE_ATTACHMENTS: &str = "message_attachments";
 pub const DAEMON_FEATURE_PAGES: &str = "pages";
 pub const DAEMON_FEATURE_PERMISSION_MODE: &str = "permission_mode";
+pub const DAEMON_FEATURE_PRECHECK_JOB: &str = "precheck_job";
 pub const DAEMON_FEATURE_RUN_GATE: &str = "run_gate";
 pub const DAEMON_FEATURE_TICKET_ATTACHMENTS: &str = "ticket_attachments";
 pub const DAEMON_FEATURE_TRIAGE: &str = "triage";
@@ -7103,6 +7422,8 @@ pub const PERMISSION_RULE_MAX: usize = 4096;
 pub const PERMISSION_SUGGESTIONS_MAX: usize = 10;
 pub const PERMISSION_SUGGESTIONS_MAX_BYTES: usize = 16384;
 pub const PERMISSION_TOOL_MAX: usize = 200;
+pub const PRECHECK_DETAIL_MAX: usize = 500;
+pub const PRECHECK_OUTPUT_MAX: usize = 16384;
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const STDERR_TAIL_CHARS: usize = 4000;
 pub const STDERR_TAIL_LINES: usize = 20;

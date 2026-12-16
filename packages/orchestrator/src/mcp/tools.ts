@@ -1677,6 +1677,18 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
         priority: TicketPrioritySchema.optional().describe('0–4, lower = more urgent; default 3'),
         machines: z.array(z.string().min(1).max(200)).max(10).nullable().optional(),
         required_tags: z.array(z.string().min(1).max(100)).max(20).optional(),
+        precheck: z
+          .object({
+            cmd: z.string(),
+            timeout: z.string().optional(),
+            dedupe: z.boolean().optional(),
+          })
+          .nullable()
+          .optional()
+          .describe(
+            'Shell cmd a machine runs first, no model: empty stdout skips the run, output goes in ' +
+              'the ticket; dedupe skips repeats. null removes',
+          ),
         // Checked (trimmed, 1–100 chars) by the store; kept bare for the tool-list budget.
         model: z.string().nullable().optional().describe('Agent model, e.g. haiku; null = default'),
         expected_updated_at: z

@@ -1,0 +1,18 @@
+{
+  "type": "precheck_job",
+  "msg_id": "00000000-0000-4000-8000-0000000c0001",
+  "seq": null,
+  "session_id": null,
+  "fencing_token": null,
+  "payload": {
+    "command_id": "6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e",
+    "job_id": "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d",
+    "cmd": "gh pr list --author @me --json url --jq \".[].url\"",
+    "timeout_ms": 60000,
+    "env": {
+      "CONDUCTOR_SCHEDULE_ID": "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+      "CONDUCTOR_SCHEDULED_FOR": "2026-12-15T15:00:00.000Z",
+      "CONDUCTOR_LAST_RUN_AT": "2026-12-15T14:30:04.000Z"
+    }
+  }
+}

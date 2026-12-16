@@ -112,6 +112,13 @@
     "array": false
   },
   {
+    "file": "DAEMON_FIXTURES.precheck_result.json",
+    "export": "DAEMON_FIXTURES",
+    "key": "precheck_result",
+    "schema": "DaemonToOrchestrator",
+    "array": false
+  },
+  {
     "file": "DAEMON_FIXTURES.register.json",
     "export": "DAEMON_FIXTURES",
     "key": "register",
@@ -532,6 +539,13 @@
     "array": false
   },
   {
+    "file": "ORCHESTRATOR_FIXTURES.precheck_job.json",
+    "export": "ORCHESTRATOR_FIXTURES",
+    "key": "precheck_job",
+    "schema": "OrchestratorToDaemon",
+    "array": false
+  },
+  {
     "file": "ORCHESTRATOR_FIXTURES.protocol_error.json",
     "export": "ORCHESTRATOR_FIXTURES",
     "key": "protocol_error",
@@ -641,6 +655,13 @@
     "export": "PERMISSION_WS_FIXTURES",
     "key": "request_with_suggestions",
     "schema": "DaemonToOrchestrator",
+    "array": false
+  },
+  {
+    "file": "PRECHECK_FIXTURE_IDS.json",
+    "export": "PRECHECK_FIXTURE_IDS",
+    "key": null,
+    "schema": null,
     "array": false
   },
   {

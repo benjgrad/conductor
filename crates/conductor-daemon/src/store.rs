@@ -12,7 +12,7 @@
 
 use conductor_protocol::{
     AlertPayload, AssistantResultPayload, DaemonToOrchestrator, PermissionRequestPayload,
-    SessionEventPayload,
+    PrecheckResultPayload, SessionEventPayload,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -48,6 +48,14 @@ pub enum DurableMessage {
         session_id: (),
         fencing_token: (),
         payload: AssistantResultPayload,
+    },
+    /// ADR-0050: a schedule pre-check's result (machine-level, like `assistant_result`).
+    #[serde(rename = "precheck_result")]
+    PrecheckResult {
+        msg_id: uuid::Uuid,
+        session_id: (),
+        fencing_token: (),
+        payload: PrecheckResultPayload,
     },
     #[serde(rename = "alert")]
     Alert {
@@ -89,6 +97,15 @@ impl DurableMessage {
             DurableMessage::AssistantResult {
                 msg_id, payload, ..
             } => DaemonToOrchestrator::AssistantResult {
+                fencing_token: (),
+                msg_id,
+                payload,
+                seq,
+                session_id: (),
+            },
+            DurableMessage::PrecheckResult {
+                msg_id, payload, ..
+            } => DaemonToOrchestrator::PrecheckResult {
                 fencing_token: (),
                 msg_id,
                 payload,

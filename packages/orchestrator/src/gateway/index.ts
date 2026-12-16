@@ -56,6 +56,7 @@ import {
 import { reconcileOnReconnect } from './reconcile.js';
 import { claimWork, LEASE_INTERVAL } from './claim.js';
 import { handleAssistantResult, onAssistantJobAck } from '../advisor/insights.js';
+import { handlePrecheckResult, onPrecheckAck } from '../schedules/precheck.js';
 import { authenticateMachine } from './auth.js';
 import { engineEventForSessionEvent } from './events.js';
 import { ingestAlert, ingestInventory } from './inventory.js';
@@ -490,6 +491,14 @@ class Gateway implements DaemonGateway {
         return this.onWorktreeStatusRequest(conn, msg);
       case 'permission_request':
         return this.onPermissionRequest(conn, machineId, msg);
+      case 'precheck_result':
+        await handlePrecheckResult(
+          { db: this.db, boardBus: this.boardBus, now: () => new Date() },
+          { machineId, accountId: conn.accountId },
+          msg.seq,
+          msg.payload,
+        );
+        return;
       case 'assistant_result':
         await handleAssistantResult(
           this.db,
@@ -954,6 +963,11 @@ class Gateway implements DaemonGateway {
         if (row.kind === 'assistant_job') {
           await onAssistantJobAck(tx, commandId, accepted, reason);
           return { kill: null, events: [] };
+        }
+        // ADR-0050: a schedule pre-check's ack goes to the schedules (a refusal may fire its run).
+        if (row.kind === 'precheck_job') {
+          const events = await onPrecheckAck(tx, commandId, accepted, reason, new Date());
+          return { kill: null, events };
         }
         if (accepted || row.session_id === null) return { kill: null, events: [] };
         // M1-T14: a refusal only moves a session this machine is assigned to.

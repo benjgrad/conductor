@@ -180,6 +180,7 @@ impl Core {
                 .values()
                 .all(|a| a.exited || (a.ask_pending && a.turn_over))
             && self.assistant.admitted() == 0
+            && st.prechecks == 0
     }
 
     /// While draining: switch when idle, else look again in DRAIN_CHECK_MS.

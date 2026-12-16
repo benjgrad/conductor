@@ -84,7 +84,9 @@ export function usageLimitReason(
   resumeAt: Date | null,
   hits: number,
 ): string {
-  const what = limitType ? `Claude usage limit reached (${limitType})` : 'Claude usage limit reached';
+  const what = limitType
+    ? `Claude usage limit reached (${limitType})`
+    : 'Claude usage limit reached';
   return resumeAt !== null
     ? `${what}; resumes automatically at ${resumeAt.toISOString()}`
     : `${what} ${hits} times in a row without progress; resume it by hand`;

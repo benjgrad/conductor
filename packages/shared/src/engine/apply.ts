@@ -940,7 +940,8 @@ function onUsageLimited(
   if (s.status !== 'assigned' && s.status !== 'running') return 'wrong_status';
   const hits = (s.retry_counters[USAGE_LIMIT_COUNTER] ?? 0) + 1;
   s.retry_counters = { ...s.retry_counters, [USAGE_LIMIT_COUNTER]: hits };
-  const resumeAt = hits > USAGE_LIMIT_MAX_AUTO_RESUMES ? null : usageLimitResumeAt(st.now, e.resets_at);
+  const resumeAt =
+    hits > USAGE_LIMIT_MAX_AUTO_RESUMES ? null : usageLimitResumeAt(st.now, e.resets_at);
   return onPause(st, usageLimitReason(e.limit_type, resumeAt, hits - 1), {
     cause: 'usage_limit',
     resume_at: resumeAt?.toISOString() ?? null,

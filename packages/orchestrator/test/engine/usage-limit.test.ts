@@ -1,12 +1,7 @@
 // ADR-0050: a Claude usage limit through the real EngineService and sweep. `agent.usage_limited`
 // pauses the session, fences it and marks its machine limited; the sweep resumes it once
 // `resume_at` has passed (`pause.elapsed`), and clears a stale one. Needs `pnpm db:up`.
-import {
-  pausedMarkOf,
-  USAGE_LIMIT_BUFFER_MS,
-  USAGE_LIMIT_RESUME_TEXT,
-  type SessionSnapshot,
-} from '@conductor/shared';
+import { pausedMarkOf, USAGE_LIMIT_BUFFER_MS, USAGE_LIMIT_RESUME_TEXT } from '@conductor/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { InMemoryBoardBus, InMemoryOutputBus } from '../../src/contracts.js';
 import type { SessionRow } from '../../src/db/types.js';
@@ -74,7 +69,7 @@ describe('agent.usage_limited (ADR-0050)', () => {
     expect(s.status).toBe('paused');
     expect(Number(s.fencing_token)).toBeGreaterThan(Number(before.fencing_token));
     const resumeAt = new Date(Date.parse(reset()) + USAGE_LIMIT_BUFFER_MS);
-    expect(pausedMarkOf(s.context as SessionSnapshot['context'])).toMatchObject({
+    expect(pausedMarkOf(s.context)).toMatchObject({
       cause: 'usage_limit',
       resume_at: resumeAt.toISOString(),
     });
@@ -106,7 +101,7 @@ describe('the sweep resumes a usage-limit pause (ADR-0050)', () => {
     expect(s.status).toBe('queued');
     expect(s.machine_id).toBeNull();
     expect(s.pending_answer).toMatchObject({ answer: USAGE_LIMIT_RESUME_TEXT });
-    expect(pausedMarkOf(s.context as SessionSnapshot['context'])).toMatchObject({
+    expect(pausedMarkOf(s.context)).toMatchObject({
       machine_id: MACHINE,
       resumed: true,
     });
@@ -126,7 +121,7 @@ describe('the sweep resumes a usage-limit pause (ADR-0050)', () => {
     expect(stats.ignored).toBeGreaterThanOrEqual(1);
     const s = await session(id);
     expect(s.status).toBe('paused');
-    expect(pausedMarkOf(s.context as SessionSnapshot['context'])?.resume_at).toBeNull();
+    expect(pausedMarkOf(s.context)?.resume_at).toBeNull();
   });
 
   it('a session a human resumed meanwhile is left alone', async () => {

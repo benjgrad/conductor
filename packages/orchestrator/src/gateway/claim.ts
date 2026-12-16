@@ -29,7 +29,8 @@ import {
 // it), capabilities (every requirement of
 // the effective workflow version, 10-contracts "Matching"), the repo rules (this machine's
 // `repo_allow`, every other unrevoked machine's `repo_exclusive`; ADR-0013 amendment 2026-10-30),
-// and the reopen / `__machine_lost` / `__paused` (ADR-0048) pins.
+// and the reopen / `__machine_lost` / `__paused` (ADR-0048) pins. A machine whose Claude usage
+// limit hasn't reset yet (`usage_limited_until`, ADR-0050) gets no work at all.
 // TD: no soft score (repo locality, affinity) yet (04 §2).
 
 /** Lease set by the claim and renewed by each heartbeat (04 §Leases). */
@@ -92,8 +93,10 @@ export async function claimWork(
         live: string;
         account_id: string;
         repo_allow: string[] | null;
+        usage_limited: boolean;
       }>(
         `SELECT m.tags, m.max_sessions, m.account_id, m.repo_allow,
+                COALESCE(m.usage_limited_until > now(), false) AS usage_limited,
                 (SELECT count(*) FROM session s
                   WHERE s.machine_id = m.id AND ${SLOT_SESSION_SQL}) AS live
            FROM machine m WHERE m.id = $1 AND m.status = 'online' AND m.revoked_at IS NULL
@@ -102,6 +105,8 @@ export async function claimWork(
       );
       const machine = m.rows[0];
       if (!machine) return { status: 'no_work', reason: 'machine_not_online' } as const;
+      // ADR-0050: its Claude account is out of its usage window until `usage_limited_until`.
+      if (machine.usage_limited) return { status: 'no_work', reason: 'usage_limited' } as const;
       if (Number(machine.live) >= machine.max_sessions) {
         return { status: 'no_work', reason: 'max_sessions' } as const;
       }

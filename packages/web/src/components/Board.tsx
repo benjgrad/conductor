@@ -52,6 +52,7 @@ import {
   cardMeta,
   humanize,
   KIND_LABELS,
+  pausedBadge,
   TICKET_KIND_LABELS,
   TICKET_SIZE_LABELS,
   usd,
@@ -1084,7 +1085,12 @@ function Card({
           {card.watching.note && <> ({card.watching.note})</>}
         </span>
       )}
-      {(['paused', 'failed', 'lost', 'cancelled'] as const).map(
+      {card.badges.includes('paused') && (
+        <span className="badge badge-paused" title={pausedBadge(card.paused).title}>
+          {pausedBadge(card.paused).label}
+        </span>
+      )}
+      {(['failed', 'lost', 'cancelled'] as const).map(
         (b) =>
           card.badges.includes(b) && (
             <span key={b} className={`badge badge-${b}`}>

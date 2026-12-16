@@ -9,6 +9,8 @@ import type { Db } from '../main.js';
 // next tick checks the watch at once.
 // ADR-0041: open input requests whose `default_at` passed, fed as `default.fired`: conductor
 // delivers the agent's recommended answer (the wrapper closes the request, answered_by system).
+// ADR-0050: paused sessions whose usage-limit pause has a `resume_at` that passed (the pause mark
+// in `context.__paused`), fed as `pause.elapsed`: the limit window has reset, so they go back to work.
 
 export const SWEEP_BATCH = 100;
 
@@ -34,7 +36,50 @@ export async function sweepOnce(deps: SweepDeps): Promise<SweepStats> {
   await sweepTimers(deps, 'state_deadline', stats);
   await sweepTimers(deps, 'watch_deadline', stats);
   await sweepDefaults(deps, stats);
+  await sweepPauses(deps, stats);
   return stats;
+}
+
+/** The note a usage-limit resume leaves in the Messages thread (a `debug` chunk). */
+export const USAGE_LIMIT_RESUMED_NOTE =
+  'Conductor resumed this ticket: the Claude usage limit window has reset.';
+
+/**
+ * ADR-0050: each usage-limit pause whose `resume_at` has passed. apply ignores a stale one
+ * (`stale_timer`: a human paused it again, or the mark changed); its `resume_at` is then cleared,
+ * so it is not fired again.
+ */
+async function sweepPauses(deps: SweepDeps, stats: SweepStats): Promise<void> {
+  const due = await deps.db.query<{ id: string; resume_at: string }>(
+    "SELECT id, context->'__paused'->>'resume_at' AS resume_at FROM session " +
+      "WHERE status = 'paused' AND jsonb_typeof(context->'__paused'->'resume_at') = 'string' " +
+      "AND (context->'__paused'->>'resume_at')::timestamptz <= $1 " +
+      "ORDER BY (context->'__paused'->>'resume_at')::timestamptz LIMIT $2",
+    [deps.now(), SWEEP_BATCH],
+  );
+  for (const row of due.rows) {
+    stats.fired++;
+    try {
+      const res = await deps.engine.applyEvent(row.id, {
+        type: 'pause.elapsed',
+        resume_at: new Date(row.resume_at).toISOString(),
+      });
+      if (res.status === 'applied') {
+        stats.applied++;
+        deps.outputBus?.append(row.id, 'debug', USAGE_LIMIT_RESUMED_NOTE);
+        continue;
+      }
+      stats.ignored++;
+      await deps.db.query(
+        "UPDATE session SET context = jsonb_set(context, '{__paused,resume_at}', 'null') " +
+          "WHERE id = $1 AND context->'__paused'->>'resume_at' = $2",
+        [row.id, row.resume_at],
+      );
+    } catch (err) {
+      stats.errors++;
+      console.error(`[sweep] pause ${row.id}:`, err instanceof Error ? err.message : err);
+    }
+  }
 }
 
 /**

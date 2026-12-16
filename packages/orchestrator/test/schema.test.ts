@@ -148,6 +148,7 @@ const machine: ColumnSpec<MachineRow> = {
   disk_low: col('bool', NULL),
   last_cleanup: col('jsonb', NULL),
   skip_permissions_default: col('bool', NN),
+  usage_limited_until: col('timestamptz', NULL),
   created_at: col('timestamptz', NN),
   updated_at: col('timestamptz', NN),
 };

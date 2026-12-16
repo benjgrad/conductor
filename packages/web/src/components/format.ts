@@ -203,6 +203,29 @@ const WATCH_MARK: Record<string, string> = {
 };
 
 /**
+ * ADR-0048 / ADR-0050: the paused badge's text and tooltip. A usage-limit pause names the limit
+ * and, when conductor resumes it by itself, the time (local, like the watch line).
+ */
+export function pausedBadge(paused: BoardCard['paused']): { label: string; title: string } {
+  if (!paused?.usage_limit) {
+    return { label: 'paused', title: paused?.reason ?? 'Paused: Resume sends it back to work' };
+  }
+  if (paused.resumes_at === null) {
+    return {
+      label: 'paused · usage limit',
+      title:
+        'The Claude usage limit was reached again and again without progress: resume it by hand',
+    };
+  }
+  const at = new Date(paused.resumes_at);
+  const clock = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return {
+    label: `paused · usage limit, resumes ${clock}`,
+    title: `The Claude usage limit was reached; conductor resumes it at ${at.toLocaleString()}`,
+  };
+}
+
+/**
  * ADR-0037 P1: the card's watch line, e.g. `Watching: Merges cleanly ✓ · next check 14:02`. The
  * conditions in declared order with their last answer; `next check` in local time.
  */

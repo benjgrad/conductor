@@ -1451,6 +1451,7 @@ export function mockMachines(now: Date): MachineDetail[] {
       },
       skip_permissions_default: false,
       skip_permissions_supported: true,
+      usage_limited_until: null,
       os: 'darwin',
       arch: 'arm64',
       repos: [
@@ -1534,6 +1535,7 @@ export function mockMachines(now: Date): MachineDetail[] {
       },
       skip_permissions_default: false,
       skip_permissions_supported: false,
+      usage_limited_until: null,
       os: 'linux',
       arch: 'x64',
       repos: [{ remote: null, path: '/home/ben/scratch', mode: 'reference', default_branch: null }],

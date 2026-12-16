@@ -638,6 +638,8 @@ export function buildMcpServer(deps: ToolDeps, who: RequestAuth): McpServer {
             repos: (byMachine.get(m.id) ?? []).slice(0, MACHINE_REPOS_MAX),
             repo_allow: m.repo_allow,
             repo_exclusive: m.repo_exclusive,
+            // ADR-0050: its Claude usage limit; it takes no work until then (null: not limited).
+            usage_limited_until: m.usage_limited_until,
           })),
       });
     },

@@ -80,6 +80,11 @@ export interface MachineRow {
    * own setting wins). Optional only so hand-built rows in tests may leave it out (≡ false).
    */
   skip_permissions_default?: boolean;
+  /**
+   * ADR-0050 (migration 1764900000000): its Claude account hit a usage limit; the claim gives it no
+   * work until then. null = not limited. Optional only so hand-built rows in tests may leave it out.
+   */
+  usage_limited_until?: Date | null;
   /** `register.daemon_version`, written on every register (M2-T09). */
   daemon_version: string | null;
   /** `register.protocol_version` (absent = 1, an M1 daemon); null = never registered. */

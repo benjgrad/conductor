@@ -35,6 +35,14 @@ export function engineEventForSessionEvent(p: SessionEventPayload): EngineEvent 
       };
     case 'no_outcome':
       return { type: 'agent.no_outcome', last_output: p.data.last_output };
+    case 'usage_limited':
+      // ADR-0050: the engine pauses the session until the limit window has reset.
+      return {
+        type: 'agent.usage_limited',
+        resets_at: p.data.resets_at,
+        limit_type: p.data.limit_type,
+        message: p.data.message,
+      };
     case 'exit':
       return {
         type: 'agent.exited',

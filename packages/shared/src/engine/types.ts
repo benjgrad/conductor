@@ -462,6 +462,21 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
    */
   z.object({ type: z.literal('agent.no_outcome'), last_output: z.string() }),
   /**
+   * D `usage_limited` (ADR-0050): the agent's Claude account hit a usage limit (a time window,
+   * e.g. the 5-hour or weekly one). `resets_at` is when the window resets, null when the CLI didn't
+   * say. Accepted while `assigned` / `running` (a gate step included): the session is paused as
+   * `operator.pause` does, with `cause: usage_limit` and a `resume_at` in the mark (see
+   * `usageLimitResumeAt`), so the sweep resumes it (`pause.elapsed`) once the window has reset.
+   * After USAGE_LIMIT_MAX_AUTO_RESUMES pauses in a row with no outcome, `resume_at` is null: a
+   * human resumes it. The wrapper also sets the machine's `usage_limited_until`.
+   */
+  z.object({
+    type: z.literal('agent.usage_limited'),
+    resets_at: IsoDateTimeSchema.nullable(),
+    limit_type: z.string().max(64).nullable(),
+    message: z.string().max(1000),
+  }),
+  /**
    * D `exit`: the Claude process of start_session `command_id` exited. Ignored unless
    * `command_id` equals `agent_command_id` (a late exit of an earlier visit's process). Otherwise
    * agent_process_live = false; while `running` without a prior complete_state this is outcome
@@ -680,6 +695,12 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
    * `waiting_external`, each with its deadline and watch re-armed.
    */
   z.object({ type: z.literal('operator.resume') }),
+  /**
+   * O: ADR-0050, the sweep's: a usage-limit pause's `resume_at` has passed. Resumes the session
+   * like `operator.resume` only while it is paused by a usage limit with this very `resume_at`;
+   * anything else is `stale_timer` (a human paused, resumed or cancelled it meanwhile).
+   */
+  z.object({ type: z.literal('pause.elapsed'), resume_at: IsoDateTimeSchema }),
   /**
    * U/O: re-run the gate whose setup failed on conductor's check config (a `check_config` request,
    * `context.__check_config`). Sent by the board's "Retry checks" and by the orchestrator after the
@@ -1302,6 +1323,10 @@ export const PausedMarkSchema = z.object({
   resumed: z.boolean(),
   /** A gate step the pause ended (its kind), so the resume prompt can say so. */
   step: z.enum(['entry', 'transition', 'move']).nullable(),
+  /** ADR-0050: why it was paused; absent (an operator's pause) for marks written before it. */
+  cause: z.enum(['operator', 'usage_limit']).optional(),
+  /** ADR-0050: when the sweep resumes it (a usage-limit pause); null or absent: only a human. */
+  resume_at: IsoDateTimeSchema.nullable().optional(),
 });
 export type PausedMark = z.infer<typeof PausedMarkSchema>;
 

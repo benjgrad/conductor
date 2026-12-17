@@ -84,6 +84,11 @@ import {
   pausedMarkOf,
   RESUMED_HUMAN_QUESTION,
   resumeAnswer,
+  USAGE_LIMIT_COUNTER,
+  USAGE_LIMIT_MAX_AUTO_RESUMES,
+  USAGE_LIMIT_RESUME_TEXT,
+  usageLimitReason,
+  usageLimitResumeAt,
   withoutPausedMark,
   withPausedMark,
 } from './pause.js';
@@ -305,6 +310,10 @@ export const apply: ApplyFn = (def, snapshot, event, now) => {
   const step = new Step(def, snapshot, now);
   const reason = handle(step, event);
   if (reason !== null) return ignore(snapshot, reason);
+  // ADR-0050: an outcome is progress, so the usage-limit pauses in a row start again from zero.
+  if (event.type === 'agent.complete_state' || event.type === 'agent.ask_user') {
+    clearUsageLimitCounter(step);
+  }
   // A finished session keeps no lost-machine or pause pin: a reopen copies the context (ADR-0008).
   if (TERMINAL_STATUSES.has(step.s.status)) {
     step.s.context = withoutPausedMark(withoutMachineLost(step.s.context));
@@ -327,7 +336,11 @@ function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
   }
   // ADR-0048: in any status (a gate step included); onPause ends the step itself.
   if (e.type === 'operator.pause') return onPause(st, e.reason ?? null);
-  if (e.type === 'operator.resume') return onResume(st);
+  if (e.type === 'operator.resume') return onResume(st, true);
+  // ADR-0050: a usage limit pauses like an operator would (a gate step included), and the sweep's
+  // `pause.elapsed` resumes it once the limit window has reset.
+  if (e.type === 'agent.usage_limited') return onUsageLimited(st, e);
+  if (e.type === 'pause.elapsed') return onPauseElapsed(st, e.resume_at);
   // 10-contracts §Lost machines: a revoked machine can never come back, so Cancel only.
   if (isRevokedPark(st.s)) {
     if (e.type === 'human.transition') return 'transition_not_allowed';
@@ -835,6 +848,7 @@ function onFreshConversation(
 function pausedRefusal(e: EngineEvent): ApplyIgnoreReason | null {
   switch (e.type) {
     case 'operator.resume':
+    case 'pause.elapsed':
     case 'operator.cancel':
     case 'spend.reported':
     case 'agent.claude_session_id':
@@ -868,8 +882,11 @@ function bankPausedWallTime(st: Step): void {
   s.state_entered_at = st.now.toISOString();
 }
 
+/** ADR-0050: what a usage-limit pause adds to the mark (an operator's pause adds nothing). */
+type PauseCause = Pick<PausedMark, 'cause' | 'resume_at'>;
+
 /** `operator.pause`: any non-terminal status but `paused` (terminal ones never reach here). */
-function onPause(st: Step, reason: string | null): ApplyIgnoreReason | null {
+function onPause(st: Step, reason: string | null, cause?: PauseCause): ApplyIgnoreReason | null {
   const s = st.s;
   if (s.status === 'paused' || TERMINAL_STATUSES.has(s.status)) return 'wrong_status';
   const from = s.status as PausedMark['status'];
@@ -902,6 +919,7 @@ function onPause(st: Step, reason: string | null): ApplyIgnoreReason | null {
     reason,
     resumed: false,
     step: stepKind,
+    ...cause,
   });
   // The claim never takes a ticket whose session is paused; keep its ticket off `ready`.
   if (from === 'queued') st.ticket('in_progress');
@@ -909,11 +927,57 @@ function onPause(st: Step, reason: string | null): ApplyIgnoreReason | null {
   return null;
 }
 
-/** `operator.resume`: only while `paused`; back where the pause left it. */
-function onResume(st: Step): ApplyIgnoreReason | null {
+/**
+ * ADR-0050 `agent.usage_limited`: pause (as `operator.pause`) a session whose agent is starting or
+ * running, with `resume_at` for the sweep; past USAGE_LIMIT_MAX_AUTO_RESUMES pauses in a row with
+ * no outcome, no `resume_at` (a human resumes it).
+ */
+function onUsageLimited(
+  st: Step,
+  e: Extract<EngineEvent, { type: 'agent.usage_limited' }>,
+): ApplyIgnoreReason | null {
+  const s = st.s;
+  if (s.status !== 'assigned' && s.status !== 'running') return 'wrong_status';
+  const hits = (s.retry_counters[USAGE_LIMIT_COUNTER] ?? 0) + 1;
+  s.retry_counters = { ...s.retry_counters, [USAGE_LIMIT_COUNTER]: hits };
+  const resumeAt =
+    hits > USAGE_LIMIT_MAX_AUTO_RESUMES ? null : usageLimitResumeAt(st.now, e.resets_at);
+  return onPause(st, usageLimitReason(e.limit_type, resumeAt, hits - 1), {
+    cause: 'usage_limit',
+    resume_at: resumeAt?.toISOString() ?? null,
+  });
+}
+
+/** ADR-0050 `pause.elapsed`: only the usage-limit pause it was armed for resumes. */
+function onPauseElapsed(st: Step, resumeAt: string): ApplyIgnoreReason | null {
+  const mark = pausedMarkOf(st.s.context);
+  if (
+    st.s.status !== 'paused' ||
+    mark?.cause !== 'usage_limit' ||
+    mark.resume_at == null ||
+    Date.parse(mark.resume_at) !== Date.parse(resumeAt)
+  ) {
+    return 'stale_timer';
+  }
+  return onResume(st, false);
+}
+
+function clearUsageLimitCounter(st: Step): void {
+  if (!(USAGE_LIMIT_COUNTER in st.s.retry_counters)) return;
+  const counters = { ...st.s.retry_counters };
+  delete counters[USAGE_LIMIT_COUNTER];
+  st.s.retry_counters = counters;
+}
+
+/**
+ * `operator.resume` (`byHuman`) or an elapsed usage-limit pause: only while `paused`; back where
+ * the pause left it. A human's resume also starts the usage-limit count again (ADR-0050).
+ */
+function onResume(st: Step, byHuman: boolean): ApplyIgnoreReason | null {
   const s = st.s;
   if (s.status !== 'paused') return 'wrong_status';
   const mark = pausedMarkOf(s.context);
+  if (byHuman) clearUsageLimitCounter(st);
   const name = s.workflow_state;
   const state = name === null ? undefined : st.def.states[name];
   s.state_entered_at = st.now.toISOString();
@@ -950,7 +1014,10 @@ function onResume(st: Step): ApplyIgnoreReason | null {
   if (state?.type === 'agent') {
     s.pending_answer = {
       input_request_id: s.pending_answer?.input_request_id ?? null,
-      answer: resumeAnswer(s.pending_answer?.answer ?? null),
+      answer: resumeAnswer(
+        s.pending_answer?.answer ?? null,
+        mark?.cause === 'usage_limit' ? USAGE_LIMIT_RESUME_TEXT : undefined,
+      ),
     };
   }
   s.context =
@@ -2297,7 +2364,9 @@ function handleStep(
       return null;
     case 'operator.pause':
     case 'operator.resume':
-      // `handle` takes both before a step is looked at.
+    case 'agent.usage_limited':
+    case 'pause.elapsed':
+      // `handle` takes these before a step is looked at.
       return 'wrong_status';
     case 'operator.message':
       // A human's message hands the ticket back to the worker (out of an agent state): while the

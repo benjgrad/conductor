@@ -9,7 +9,7 @@ import {
 import { useEffect, useState } from 'react';
 import { errorMessage, type ApiClient } from '../api/client.js';
 import { AgentAvatar, cardAgent } from './agent-identity.js';
-import { duration, TERMINAL_STATUSES, usd } from './format.js';
+import { duration, pausedBadge, TERMINAL_STATUSES, usd } from './format.js';
 import { PendingChecklist } from './transitions.js';
 import { useCopy } from './use-copy.js';
 import { SessionWorkflowDiagram } from '../workflow/SessionWorkflowDiagram.js';
@@ -227,7 +227,11 @@ export function Actions({
     <section aria-label="Actions" className="actions">
       <h4>Actions</h4>
       {paused && (
-        <p className="muted">Paused: nothing runs and it holds no machine until you resume it.</p>
+        <p className="muted">
+          {card.paused?.usage_limit
+            ? `${pausedBadge(card.paused).title}. Nothing runs and it holds no machine meanwhile; Resume sends it back now.`
+            : 'Paused: nothing runs and it holds no machine until you resume it.'}
+        </p>
       )}
       <div className="actions-row">
         {paused ? (

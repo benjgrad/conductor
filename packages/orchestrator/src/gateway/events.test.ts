@@ -20,6 +20,7 @@ describe('engineEventForSessionEvent', () => {
     build_slot: null,
     heartbeat: null,
     no_outcome: 'agent.no_outcome',
+    usage_limited: 'agent.usage_limited',
     action_result: 'action.completed',
   };
 
@@ -88,6 +89,15 @@ describe('engineEventForSessionEvent', () => {
     expect(engineEventForSessionEvent(SESSION_EVENT_FIXTURES.no_outcome)).toEqual({
       type: 'agent.no_outcome',
       last_output: SESSION_EVENT_FIXTURES.no_outcome.data.last_output,
+    });
+  });
+
+  it('usage_limited (ADR-0050) carries the reset time, the window and the message', () => {
+    expect(engineEventForSessionEvent(SESSION_EVENT_FIXTURES.usage_limited)).toEqual({
+      type: 'agent.usage_limited',
+      resets_at: '2026-12-16T20:00:00.000Z',
+      limit_type: 'five_hour',
+      message: 'Claude AI usage limit reached|1797451200',
     });
   });
 });

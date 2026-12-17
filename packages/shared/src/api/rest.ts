@@ -22,6 +22,7 @@ import {
 } from '../domain.js';
 import { StructuralChangeSchema } from '../advisor/proposal.js';
 import { machineLostMarkOf } from '../engine/machine-lost.js';
+import { pausedMarkOf } from '../engine/pause.js';
 import { watchRuntime } from '../engine/watch.js';
 import { shortTicketId } from '../engine/concurrency.js';
 import { PR_CONTEXT_KEY, REVIEW_CONTEXT_KEY, STEP_CONTEXT_KEY } from '../engine/review.js';
@@ -869,6 +870,18 @@ export const BoardCardSchema = z.object({
   agent_name: z.string().nullable().optional(),
   /** ADR-0032: the schedule that created the ticket; null / absent ≡ none. */
   schedule: TicketScheduleRefSchema.nullable().optional(),
+  /**
+   * ADR-0048 / ADR-0050: while the session is `paused`, why (`reason`, null when none was given),
+   * whether a Claude usage limit paused it, and when conductor resumes it by itself (`resumes_at`;
+   * null = only a human resumes it). Absent ≡ not paused (or an older server).
+   */
+  paused: z
+    .object({
+      reason: z.string().nullable(),
+      usage_limit: z.boolean(),
+      resumes_at: IsoDateTimeSchema.nullable(),
+    })
+    .optional(),
   /**
    * 06 §Proposed tickets: on a `needs_input` card, how many follow-up tickets the agent proposed
    * that nobody approved or dismissed yet; absent ≡ none (and in every other column).
@@ -2357,6 +2370,20 @@ export function toBoardCard(
       ? { schedule: { id: ticket.schedule_id, name: ticket.schedule_name ?? '' } }
       : {}),
     ...requirementsOfCard(session),
+    ...pausedOfCard(session),
+  };
+}
+
+/** ADR-0048 / ADR-0050: `BoardCard.paused`, while the session is paused; else nothing. */
+export function pausedOfCard(session: CardSessionLike | null): Pick<BoardCard, 'paused'> {
+  if (session?.status !== 'paused') return {};
+  const mark = pausedMarkOf(session.context);
+  return {
+    paused: {
+      reason: mark?.reason ?? null,
+      usage_limit: mark?.cause === 'usage_limit',
+      resumes_at: mark?.resume_at ?? null,
+    },
   };
 }
 

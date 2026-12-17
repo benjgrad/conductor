@@ -92,6 +92,26 @@ describe('waitingOn', () => {
       'resume_ticket',
     );
   });
+
+  it('ADR-0050: a usage-limit pause says when conductor resumes it, or that it waits for you', () => {
+    const at = '2026-12-16T20:01:00.000Z';
+    const limited = card({
+      status: 'paused',
+      paused: { reason: 'Claude usage limit reached', usage_limit: true, resumes_at: at },
+    });
+    expect(waitingOn(limited, { ticketStatus: 'in_progress' })).toBe('nobody');
+    const line = statusLine({ card: limited, waiting: 'nobody', ticketStatus: 'in_progress' });
+    expect(line).toContain('usage limit');
+    expect(line).toContain(`automatically at ${at}`);
+    expect(line).toContain('resume_ticket');
+    const stuck = card({
+      status: 'paused',
+      paused: { reason: null, usage_limit: true, resumes_at: null },
+    });
+    expect(statusLine({ card: stuck, waiting: 'nobody', ticketStatus: 'in_progress' })).toContain(
+      'waits for you',
+    );
+  });
 });
 
 describe('statusLine', () => {

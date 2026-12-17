@@ -215,6 +215,18 @@ pub fn parse_stream_line(line: &str) -> Vec<ParsedLine> {
                     },
                 }));
             }
+            // ADR-0050: an error result that says the usage limit was hit (the reset time when it
+            // gives one) comes before the turn end, so the daemon knows not to nudge.
+            if m.get("is_error") == Some(&Value::Bool(true))
+                && let Some(text) = m.get("result").and_then(Value::as_str)
+                && let Some(resets_at_s) = usage_limit_from_text(text)
+            {
+                out.push(ParsedLine::Event(DriverEvent::UsageLimited {
+                    resets_at_s,
+                    limit_type: None,
+                    message: cap_message(text),
+                }));
+            }
             out.push(ParsedLine::Event(DriverEvent::TurnEnd {
                 is_error: m.get("is_error") == Some(&Value::Bool(true)),
                 subtype: str_of(&m, "subtype").unwrap_or_else(|| "unknown".into()),
@@ -226,9 +238,96 @@ pub fn parse_stream_line(line: &str) -> Vec<ParsedLine> {
             out
         }
 
-        // rate_limit_event, stream_event, tool_progress, …
+        // ADR-0050: kept as debug output; a rejected one is also a usage limit.
+        Some("rate_limit_event") => {
+            let mut out = vec![debug(line)];
+            if let Some(ev) = rate_limit_rejection(&m) {
+                out.push(ParsedLine::Event(ev));
+            }
+            out
+        }
+
+        // stream_event, tool_progress, …
         _ => vec![debug(line)],
     }
+}
+
+/// Cap on a `usage_limited` message, in UTF-16 code units (USAGE_LIMIT_MESSAGE_CHARS).
+pub(crate) const USAGE_LIMIT_MESSAGE_CHARS: usize = 1000;
+
+fn cap_message(text: &str) -> String {
+    let mut units = 0;
+    text.chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= USAGE_LIMIT_MESSAGE_CHARS
+        })
+        .collect()
+}
+
+/// A reset time as unix seconds: a finite positive number (milliseconds when it is that large).
+fn epoch_seconds(v: &Value) -> Option<i64> {
+    let f = match v {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => s.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    if !f.is_finite() || f <= 0.0 {
+        return None;
+    }
+    let secs = if f > 1e12 { f / 1000.0 } else { f };
+    Some(secs as i64)
+}
+
+/// ADR-0050: `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":…,
+/// "rateLimitType":"five_hour"}}` is a usage limit, unless the account may go on in overage
+/// (`overageStatus` allowed). Any other status (`allowed`, `allowed_warning`) is not.
+/// U-121: the shape is the SDK's, not yet recorded from a real limit.
+fn rate_limit_rejection(m: &Obj) -> Option<DriverEvent> {
+    let info = m.get("rate_limit_info")?.as_object()?;
+    if info.get("status").and_then(Value::as_str) != Some("rejected") {
+        return None;
+    }
+    if matches!(
+        info.get("overageStatus").and_then(Value::as_str),
+        Some("allowed" | "allowed_warning")
+    ) {
+        return None;
+    }
+    let limit_type = info
+        .get("rateLimitType")
+        .and_then(Value::as_str)
+        .map(|t| t.chars().take(64).collect::<String>());
+    let message = match &limit_type {
+        Some(t) => format!("Claude usage limit reached ({t})"),
+        None => "Claude usage limit reached".to_string(),
+    };
+    Some(DriverEvent::UsageLimited {
+        resets_at_s: info.get("resetsAt").and_then(epoch_seconds),
+        limit_type,
+        message,
+    })
+}
+
+/// ADR-0050: whether an error result's text reports a usage limit: `Some(reset)` when it does,
+/// with the reset time when the text carries one as `…usage limit reached|<epoch>` (older CLIs);
+/// the newer wording (`You've hit your limit · resets 3pm (Europe/London)`) gives no time here
+/// (TD-224: its clock time is not parsed; the 30-minute fallback applies).
+pub(crate) fn usage_limit_from_text(text: &str) -> Option<Option<i64>> {
+    let lower = text.to_lowercase();
+    if let Some(i) = lower.find("usage limit reached|") {
+        let rest = &lower[i + "usage limit reached|".len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        return Some(epoch_seconds(&Value::String(digits)));
+    }
+    const SAYS_LIMIT: [&str; 5] = [
+        "usage limit",
+        "hit your limit",
+        "5-hour limit",
+        "weekly limit",
+        "session limit reached",
+    ];
+    SAYS_LIMIT.iter().any(|p| lower.contains(p)).then_some(None)
 }
 
 #[cfg(test)]
@@ -381,6 +480,105 @@ mod tests {
         ] {
             let _ = parse_stream_line(line);
         }
+    }
+
+    fn limited(resets_at_s: Option<i64>, limit_type: Option<&str>, message: &str) -> ParsedLine {
+        ParsedLine::Event(DriverEvent::UsageLimited {
+            resets_at_s,
+            limit_type: limit_type.map(String::from),
+            message: message.into(),
+        })
+    }
+
+    #[test]
+    fn adr_0050_a_rejected_rate_limit_event_is_a_usage_limit_and_stays_debug_output() {
+        let line = json!({"type":"rate_limit_event","rate_limit_info":{
+            "status":"rejected","resetsAt":1_797_451_200,"rateLimitType":"five_hour"}})
+        .to_string();
+        assert_eq!(
+            parse_stream_line(&line),
+            vec![
+                debug(&line),
+                limited(
+                    Some(1_797_451_200),
+                    Some("five_hour"),
+                    "Claude usage limit reached (five_hour)"
+                ),
+            ]
+        );
+        // Milliseconds and a string are read too; no reset time is None.
+        let ms = json!({"type":"rate_limit_event","rate_limit_info":{
+            "status":"rejected","resetsAt":1_797_451_200_000_i64}})
+        .to_string();
+        assert_eq!(
+            parse_stream_line(&ms)[1],
+            limited(Some(1_797_451_200), None, "Claude usage limit reached")
+        );
+        let none = json!({"type":"rate_limit_event","rate_limit_info":{
+            "status":"rejected","resetsAt":"soon"}})
+        .to_string();
+        assert_eq!(
+            parse_stream_line(&none)[1],
+            limited(None, None, "Claude usage limit reached")
+        );
+    }
+
+    #[test]
+    fn adr_0050_an_allowed_rate_limit_event_or_one_in_overage_is_only_debug() {
+        for info in [
+            json!({"status":"allowed","resetsAt":1}),
+            json!({"status":"allowed_warning","resetsAt":1}),
+            json!({"status":"rejected","overageStatus":"allowed"}),
+            json!({}),
+            json!("rejected"),
+        ] {
+            let line = json!({"type":"rate_limit_event","rate_limit_info":info}).to_string();
+            assert_eq!(parse_stream_line(&line), vec![debug(&line)], "{line}");
+        }
+    }
+
+    #[test]
+    fn adr_0050_an_error_result_that_reports_the_limit_comes_before_the_turn_end() {
+        let turn_end = ParsedLine::Event(DriverEvent::TurnEnd {
+            is_error: true,
+            subtype: "success".into(),
+            permission_denials: 0,
+        });
+        let old = "Claude AI usage limit reached|1797451200";
+        let line =
+            json!({"type":"result","subtype":"success","is_error":true,"result":old}).to_string();
+        assert_eq!(
+            parse_stream_line(&line),
+            vec![limited(Some(1_797_451_200), None, old), turn_end.clone()]
+        );
+        let new = "You've hit your limit \u{b7} resets 3pm (Europe/London)";
+        let line =
+            json!({"type":"result","subtype":"success","is_error":true,"result":new}).to_string();
+        assert_eq!(
+            parse_stream_line(&line),
+            vec![limited(None, None, new), turn_end]
+        );
+        // Not an error, or an error about something else: no usage limit.
+        for (is_error, text) in [(false, old), (true, "API Error: 500 overloaded")] {
+            let line =
+                json!({"type":"result","subtype":"success","is_error":is_error,"result":text})
+                    .to_string();
+            assert_eq!(parse_stream_line(&line).len(), 1, "{line}");
+        }
+    }
+
+    #[test]
+    fn adr_0050_usage_limit_text_and_message_cap() {
+        assert_eq!(
+            usage_limit_from_text("Claude AI usage limit reached|abc"),
+            Some(None)
+        );
+        assert_eq!(usage_limit_from_text("Weekly limit reached"), Some(None));
+        assert_eq!(usage_limit_from_text("Prompt is too long"), None);
+        let long = "\u{1F600}".repeat(600);
+        let capped = cap_message(&long);
+        assert_eq!(capped.chars().count(), 500);
+        assert_eq!(cap_message("short"), "short");
     }
 
     #[test]

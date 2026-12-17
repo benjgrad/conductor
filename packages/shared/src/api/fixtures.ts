@@ -452,6 +452,7 @@ export const MACHINE_ROW_FIXTURES: Record<'online' | 'revoked', MachineRow> = {
     },
     skip_permissions_default: false,
     skip_permissions_supported: true,
+    usage_limited_until: null,
   },
   revoked: {
     id: 'b1c2d3e4-f5a6-4b7c-9d8e-0f1a2b3c4d5e',
@@ -481,6 +482,7 @@ export const MACHINE_ROW_FIXTURES: Record<'online' | 'revoked', MachineRow> = {
     last_cleanup: null,
     skip_permissions_default: true,
     skip_permissions_supported: false,
+    usage_limited_until: null,
   },
 };
 

@@ -157,7 +157,10 @@ rl.on('line', (line) => {
     case 'thread/resume':
       mcpUrl = p.config?.mcp_servers?.conductor?.url;
       if (msg.method === 'thread/resume' && p.threadId !== THREAD) {
-        send({ id: msg.id, error: { code: -32600, message: `no rollout found for ${p.threadId}` } });
+        send({
+          id: msg.id,
+          error: { code: -32600, message: `no rollout found for ${p.threadId}` },
+        });
         return;
       }
       send({ id: msg.id, result: { thread: { id: THREAD }, model: 'gpt-5-codex' } });

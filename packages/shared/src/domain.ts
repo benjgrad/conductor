@@ -281,7 +281,8 @@ function reEscape(s: string): string {
  *
  * `<short>` is the first 6 characters of the session uuid, so every session's branch is unique.
  * The name is fixed at claim (`session.branch`): a later title edit never renames it, and a reopen
- * carries the earlier session's branch.
+ * carries the earlier session's branch. The one exception is the agent's `set_branch` (10-contracts
+ * §Set branch), which renames it to a name the ticket or a human asked for, before any PR.
  */
 export function sessionBranch(ticket: BranchTicket, sessionId: string): string {
   const short = sessionId.replace(/[^A-Za-z0-9]/g, '').slice(0, SESSION_SHORT) || 'x';

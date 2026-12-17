@@ -621,6 +621,11 @@ impl Workspace {
         .map(|_| ())
     }
 
+    /// The environment the workspace runs git with (None = this process's).
+    pub fn git_env(&self) -> Option<&Env> {
+        self.env.as_ref()
+    }
+
     /// Run git in `cwd` with the workspace's environment (the cleanup pass's read-only queries).
     pub async fn git_in(&self, cwd: &Path, args: &[&str]) -> Result<String, GitError> {
         self.git(cwd, args).await

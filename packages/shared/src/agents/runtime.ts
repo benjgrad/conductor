@@ -132,12 +132,7 @@ export interface ChooseAgentRuntimeInput {
 }
 
 export type AgentRuntimeReason =
-  | 'resume'
-  | 'rate_limited'
-  | 'ticket_pin'
-  | 'machine_default'
-  | 'auto'
-  | 'auto_usage';
+  'resume' | 'rate_limited' | 'ticket_pin' | 'machine_default' | 'auto' | 'auto_usage';
 
 /**
  * ADR-0051 §Routing: the runtime of one start_session. A resume always keeps its conversation's

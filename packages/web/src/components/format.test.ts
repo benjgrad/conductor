@@ -1,6 +1,7 @@
 import type { BoardCard, BoardColumnKind, SessionStatus } from '@conductor/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  pausedBadge,
   cardMeta,
   headStatus,
   humanize,
@@ -200,5 +201,26 @@ describe('headStatus (UXR-32 FR-2)', () => {
       label: 'Implementing',
     });
     expect(headStatus({ status: null, workflow_state: null })).toBeNull();
+  });
+});
+
+describe('pausedBadge (ADR-0048 / ADR-0050)', () => {
+  it('an operator pause is just "paused", with its reason as the tooltip', () => {
+    expect(pausedBadge(undefined).label).toBe('paused');
+    expect(pausedBadge({ reason: 'make room', usage_limit: false, resumes_at: null })).toEqual({
+      label: 'paused',
+      title: 'make room',
+    });
+  });
+
+  it('a usage-limit pause names the limit and when conductor resumes it', () => {
+    const at = '2026-12-16T20:01:00.000Z';
+    const clock = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const b = pausedBadge({ reason: 'x', usage_limit: true, resumes_at: at });
+    expect(b.label).toBe(`paused · usage limit, resumes ${clock}`);
+    expect(b.title).toContain('usage limit was reached');
+    expect(pausedBadge({ reason: 'x', usage_limit: true, resumes_at: null }).title).toContain(
+      'resume it by hand',
+    );
   });
 });

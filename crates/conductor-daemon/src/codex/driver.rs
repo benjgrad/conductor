@@ -443,11 +443,7 @@ impl Inner {
                     format!("conductor: codex turn/start failed: {e}\n"),
                 );
                 if limited {
-                    self.shared.emit(DriverEvent::RateLimit {
-                        windows: Vec::new(),
-                        rejected: true,
-                        resets_at: resets,
-                    });
+                    self.emit_usage_limited(resets, e.clone());
                 }
                 self.shared.emit(DriverEvent::TurnEnd {
                     is_error: true,
@@ -462,6 +458,26 @@ impl Inner {
             }
             _ => {}
         }
+    }
+
+    /// ADR-0050/0051: the turn failed on Codex's usage limit: the usage report says it is refused
+    /// now, then `UsageLimited` (before the turn's `TurnEnd`), as the Claude parser does.
+    fn emit_usage_limited(&self, resets_at: Option<String>, message: String) {
+        self.shared.emit(DriverEvent::RateLimit {
+            windows: Vec::new(),
+            rejected: true,
+            resets_at: resets_at.clone(),
+        });
+        let resets_at_s = resets_at
+            .as_deref()
+            .and_then(crate::usage::parse_iso)
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_secs()).ok());
+        self.shared.emit(DriverEvent::UsageLimited {
+            resets_at_s,
+            limit_type: None,
+            message: message.chars().take(1000).collect(),
+        });
     }
 
     fn on_notification(&self, method: &str, params: &Value) {
@@ -492,11 +508,11 @@ impl Inner {
                         .output(OutputStream::Stderr, format!("codex: {e}\n"));
                 }
                 if ended.usage_limit {
-                    self.shared.emit(DriverEvent::RateLimit {
-                        windows: Vec::new(),
-                        rejected: true,
-                        resets_at: resets,
-                    });
+                    let msg = ended
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "usage limit reached".into());
+                    self.emit_usage_limited(resets, msg);
                 }
                 let (is_error, subtype) = match (stop, ended.status.as_str()) {
                     (Some(r), _) => (true, r.to_string()),

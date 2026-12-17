@@ -151,6 +151,7 @@ const machine: ColumnSpec<MachineRow> = {
   agent_runtime_default: col(t, NN),
   agent_usage: col('jsonb', NULL),
   agent_usage_at: col('timestamptz', NULL),
+  usage_limited_until: col('timestamptz', NULL),
   created_at: col('timestamptz', NN),
   updated_at: col('timestamptz', NN),
 };

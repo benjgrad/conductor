@@ -7,11 +7,13 @@ import {
   conversationRuntime,
   type AgentRuntime,
 } from '../agents/runtime.js';
-import { rateLimitHandoff, rateLimitedQuestion } from './apply.js';
+import { rateLimitHandoff } from './apply.js';
+import { pausedMarkOf } from './pause.js';
 import { Harness, referenceWorkflow } from './apply.testkit.js';
 import type { Effect, EngineEvent } from './types.js';
 
-// ADR-0051 §Reassign: `agent.rate_limited` — a turn failed on a usage limit.
+// ADR-0051 §Reassign: `agent.usage_limited` with an alternative runtime restarts the state there;
+// without one it pauses until the limit resets (ADR-0050, apply.usage-limit.test.ts).
 
 const m1 = referenceWorkflow('m1_basic');
 const reviewed = referenceWorkflow('m1_reviewed');
@@ -28,10 +30,12 @@ function limited(
   resetsInMin: number | null = 90,
 ): EngineEvent {
   return {
-    type: 'agent.rate_limited',
-    runtime,
+    type: 'agent.usage_limited',
     resets_at:
       resetsInMin === null ? null : new Date(h.now.getTime() + resetsInMin * 60_000).toISOString(),
+    limit_type: 'five_hour',
+    message: 'usage limit reached',
+    runtime,
     alternatives,
   };
 }
@@ -42,7 +46,7 @@ function working(): Harness {
   return h;
 }
 
-describe('agent.rate_limited', () => {
+describe('agent.usage_limited with an alternative runtime', () => {
   it('restarts the state fresh on the alternative, with a hand-off and an avoid marker', () => {
     const h = working();
     const old = h.agentCmd;
@@ -78,7 +82,7 @@ describe('agent.rate_limited', () => {
     });
   });
 
-  it(`switches at most ${RATE_LIMIT_SWITCHES_MAX} times per state visit, then asks with the reset time`, () => {
+  it(`switches at most ${RATE_LIMIT_SWITCHES_MAX} times per state visit, then pauses until the reset`, () => {
     const h = working();
     for (let i = 0; i < RATE_LIMIT_SWITCHES_MAX; i++) {
       const from: AgentRuntime = i % 2 === 0 ? 'claude' : 'codex';
@@ -88,44 +92,42 @@ describe('agent.rate_limited', () => {
       expect(find(r.effects, 'start_session')).toBeDefined();
     }
     h.started();
-    const ev = limited(h, 'claude', ['codex']);
-    const r = h.run(ev);
+    const r = h.run(limited(h, 'claude', ['codex']));
     expect(find(r.effects, 'start_session')).toBeUndefined();
-    const ask = find(r.effects, 'create_input_request')!;
-    expect(ask.question).toBe(
-      rateLimitedQuestion('claude', (ev as { resets_at: string }).resets_at),
-    );
-    expect(ask.question).toContain('resets');
-    expect(r.snapshot.status).toBe('needs_input');
+    expect(r.snapshot.status).toBe('paused');
+    expect(pausedMarkOf(r.snapshot.context)).toMatchObject({ cause: 'usage_limit' });
   });
 
-  it('with no alternative, the ticket goes to needs input saying when the limit resets', () => {
+  it('with no alternative, it pauses and keeps the conversation (ADR-0050)', () => {
     const h = working();
     const r = h.run(limited(h, 'claude', []));
     expect(r.ignored).toBeNull();
     expect(find(r.effects, 'start_session')).toBeUndefined();
-    const ask = find(r.effects, 'create_input_request')!;
-    expect(ask.question).toMatch(/^Claude usage limit reached \(resets /);
-    expect(r.snapshot.status).toBe('needs_input');
-    // The conversation is kept: answering resumes it on Claude.
+    expect(r.snapshot.status).toBe('paused');
+    expect(pausedMarkOf(r.snapshot.context)?.resume_at).not.toBeNull();
     expect(r.snapshot.claude_session_id).toBe(CLAUDE);
   });
 
-  it('a rate limit while waiting for input is ignored', () => {
+  it('an older daemon (no runtime, no alternatives) pauses as before', () => {
     const h = working();
-    h.run(limited(h, 'claude', []));
-    expect(h.run(limited(h)).ignored).not.toBeNull();
+    const r = h.run({
+      type: 'agent.usage_limited',
+      resets_at: null,
+      limit_type: null,
+      message: 'usage limit reached',
+    });
+    expect(r.snapshot.status).toBe('paused');
   });
 
-  it('in a review step, the review ends without a verdict', () => {
+  it('during a requirements review, it pauses instead of switching', () => {
     const h = new Harness(reviewed).claimAndStart();
     h.run({ type: 'agent.claude_session_id', claude_session_id: CLAUDE });
     h.advance(60).complete({ summary: 'added /health' });
     h.started();
     const r = h.run(limited(h));
     expect(r.ignored).toBeNull();
-    const ask = find(r.effects, 'create_input_request');
-    expect(ask?.question).toContain('Claude usage limit reached');
+    expect(find(r.effects, 'start_session')).toBeUndefined();
+    expect(r.snapshot.status).toBe('paused');
   });
 });
 

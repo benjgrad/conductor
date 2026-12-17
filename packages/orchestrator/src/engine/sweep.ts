@@ -9,6 +9,8 @@ import type { Db } from '../main.js';
 // next tick checks the watch at once.
 // ADR-0041: open input requests whose `default_at` passed, fed as `default.fired`: conductor
 // delivers the agent's recommended answer (the wrapper closes the request, answered_by system).
+// ADR-0050: paused sessions whose usage-limit pause has a `resume_at` that passed (the pause mark
+// in `context.__paused`), fed as `pause.elapsed`: the limit window has reset, so they go back to work.
 
 export const SWEEP_BATCH = 100;
 
@@ -34,7 +36,67 @@ export async function sweepOnce(deps: SweepDeps): Promise<SweepStats> {
   await sweepTimers(deps, 'state_deadline', stats);
   await sweepTimers(deps, 'watch_deadline', stats);
   await sweepDefaults(deps, stats);
+  await sweepPauses(deps, stats);
   return stats;
+}
+
+/** The note a usage-limit resume leaves in the Messages thread (a `debug` chunk). */
+export const USAGE_LIMIT_RESUMED_NOTE =
+  'Conductor resumed this ticket: the Claude usage limit window has reset.';
+
+/**
+ * ADR-0050: the paused sessions whose usage-limit `resume_at` has passed, in the claim's queue
+ * order (06 §Queue order): the ticket's hand-set `queue_position` first, then priority (P0, the
+ * most urgent, first), then the earliest `resume_at`. When a window resets for many tickets at
+ * once, the urgent ones are requeued first, and a batch cut by `limit` leaves the least urgent for
+ * the next tick.
+ */
+export async function duePauses(
+  db: Db,
+  now: Date,
+  limit: number,
+): Promise<{ id: string; resume_at: string }[]> {
+  const due = await db.query<{ id: string; resume_at: string }>(
+    "SELECT s.id, s.context->'__paused'->>'resume_at' AS resume_at " +
+      'FROM session s JOIN ticket t ON t.id = s.ticket_id ' +
+      "WHERE s.status = 'paused' AND jsonb_typeof(s.context->'__paused'->'resume_at') = 'string' " +
+      "AND (s.context->'__paused'->>'resume_at')::timestamptz <= $1 " +
+      'ORDER BY t.queue_position ASC NULLS LAST, t.priority ASC, ' +
+      "(s.context->'__paused'->>'resume_at')::timestamptz, t.created_at, s.id LIMIT $2",
+    [now, limit],
+  );
+  return due.rows;
+}
+
+/**
+ * ADR-0050: each usage-limit pause whose `resume_at` has passed, most urgent first (`duePauses`). apply ignores a stale one
+ * (`stale_timer`: a human paused it again, or the mark changed); its `resume_at` is then cleared,
+ * so it is not fired again.
+ */
+async function sweepPauses(deps: SweepDeps, stats: SweepStats): Promise<void> {
+  for (const row of await duePauses(deps.db, deps.now(), SWEEP_BATCH)) {
+    stats.fired++;
+    try {
+      const res = await deps.engine.applyEvent(row.id, {
+        type: 'pause.elapsed',
+        resume_at: new Date(row.resume_at).toISOString(),
+      });
+      if (res.status === 'applied') {
+        stats.applied++;
+        deps.outputBus?.append(row.id, 'debug', USAGE_LIMIT_RESUMED_NOTE);
+        continue;
+      }
+      stats.ignored++;
+      await deps.db.query(
+        "UPDATE session SET context = jsonb_set(context, '{__paused,resume_at}', 'null') " +
+          "WHERE id = $1 AND context->'__paused'->>'resume_at' = $2",
+        [row.id, row.resume_at],
+      );
+    } catch (err) {
+      stats.errors++;
+      console.error(`[sweep] pause ${row.id}:`, err instanceof Error ? err.message : err);
+    }
+  }
 }
 
 /**

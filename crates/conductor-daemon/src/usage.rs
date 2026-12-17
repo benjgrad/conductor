@@ -1,6 +1,6 @@
 //! ADR-0051: the agent runtimes' subscription usage on this machine, as their sessions last
 //! reported it ([`DriverEvent::RateLimit`](crate::claude::driver::DriverEvent::RateLimit)). The
-//! heartbeat carries it (`agent_usage`) and a usage-limit `rate_limited` event lists the runtimes
+//! heartbeat carries it (`agent_usage`) and a `usage_limited` event lists the runtimes
 //! that could take over (`alternatives`).
 
 use std::collections::BTreeMap;
@@ -31,7 +31,7 @@ pub struct UsageTracker {
     by_runtime: Mutex<BTreeMap<AgentRuntime, Observed>>,
 }
 
-fn parse_iso(s: &str) -> Option<SystemTime> {
+pub(crate) fn parse_iso(s: &str) -> Option<SystemTime> {
     let t = chrono_like_parse(s)?;
     Some(SystemTime::UNIX_EPOCH + Duration::from_millis(t))
 }
@@ -124,7 +124,7 @@ impl UsageTracker {
     }
 
     /// The runtimes other than `runtime` that this machine can run and that aren't limited, in
-    /// preference order (`rate_limited.alternatives`).
+    /// preference order (`usage_limited.alternatives`).
     pub fn alternatives(
         &self,
         runtime: AgentRuntime,

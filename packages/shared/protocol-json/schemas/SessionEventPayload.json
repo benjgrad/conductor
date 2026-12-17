@@ -89,10 +89,10 @@
           "properties": {
             "kind": {
               "type": "string",
-              "const": "rate_limited"
+              "const": "usage_limited"
             },
             "data": {
-              "$ref": "#/definitions/RateLimitedEventData"
+              "$ref": "#/definitions/UsageLimitedEventData"
             }
           },
           "required": [
@@ -417,16 +417,9 @@
         "last_output"
       ]
     },
-    "RateLimitedEventData": {
+    "UsageLimitedEventData": {
       "type": "object",
       "properties": {
-        "runtime": {
-          "type": "string",
-          "enum": [
-            "claude",
-            "codex"
-          ]
-        },
         "resets_at": {
           "anyOf": [
             {
@@ -435,6 +428,28 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "limit_type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
           ]
         },
         "alternatives": {
@@ -450,9 +465,9 @@
         }
       },
       "required": [
-        "runtime",
         "resets_at",
-        "alternatives"
+        "limit_type",
+        "message"
       ]
     },
     "IsoDateTime": {

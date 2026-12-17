@@ -7,7 +7,9 @@ import {
   moveSpecOf,
   notifyBucketKey,
   parseDuration,
+  pausedMarkOf,
   sessionBranch,
+  usageLimitResumeAt,
   stateTitle,
   toBoardCard,
   transitionTitle,
@@ -254,7 +256,8 @@ export class EngineServiceImpl implements EngineService {
       // stale, so nothing it still sends can reach the new visit (10-contracts §Fresh conversation).
       event.type === 'human.fresh_conversation' ||
       // ADR-0048: a pause kills what ran for the session; nothing it still sends may land.
-      (event.type === 'operator.pause' && s1.status === 'paused') ||
+      ((event.type === 'operator.pause' || event.type === 'agent.usage_limited') &&
+        s1.status === 'paused') ||
       // 10-contracts §Fencing (R5): an applied machine.lost fences the lost worker, so the kill
       // row, a re-run gate check and every later command carry the new token, and anything the
       // old process still sends is stale_fencing_token.
@@ -266,6 +269,18 @@ export class EngineServiceImpl implements EngineService {
       token = r.rows[0]!.t;
     }
     s1.fencing_token = Number(token);
+    // ADR-0050: the machine's Claude account is out of its usage window: the claim gives it no
+    // work until the window has reset (only ever moved later; a by-hand pause still marks it).
+    if (event.type === 'agent.usage_limited' && s1.status === 'paused' && before.machine_id) {
+      const until =
+        pausedMarkOf(s1.context)?.resume_at ??
+        usageLimitResumeAt(now, event.resets_at).toISOString();
+      await tx.query(
+        'UPDATE machine SET usage_limited_until = GREATEST(COALESCE(usage_limited_until, $2), $2) ' +
+          'WHERE id = $1',
+        [before.machine_id, until],
+      );
+    }
 
     const drafts: BoardSseEventDraft[] = [];
     /** `transition.notified` drafts: written after card.upserted, so the card is current. */

@@ -3,7 +3,7 @@
 - **Status**: proposed (ticket "codex support", 2026-12-15)
 - **Date**: 2026-12-15
 - **Deciders**: Ben (+ the conductor planning and implementing sessions on that ticket)
-- **Extends**: [ADR-0005](0005-claude-code-driver.md) (Claude Code driver). Claude Code stays the default; nothing here changes a Claude session.
+- **Extends**: [ADR-0005](0005-claude-code-driver.md) (Claude Code driver) and [ADR-0050](0050-usage-limit-pause.md) (usage-limit pause). Claude Code stays the default; nothing here changes a Claude session.
 
 ## Context
 Ben: *"We should support codex agents with our daemon, and we should assign (and reassign) conductor tickets to codex depending on our usage. It should be fully featured."* A subscription's five-hour and weekly windows run out; when Claude's do, tickets stall until they reset. OpenAI's Codex CLI (`codex`, checked on 0.178.0) can do the same work if the daemon drives it behind the same contract.
@@ -39,7 +39,7 @@ The daemon parses Claude's `rate_limit_event` (status, `resetsAt`, `rateLimitTyp
 For every `start_session`: a **resume keeps its conversation's runtime** (remembered in `context.__agent_conversations`). A fresh conversation: away from a runtime that just hit its limit (`context.__agent_runtime_avoid`, until its reset), else the **ticket's pin** (`ticket.agent_runtime`), else the **machine's default** (`machine.agent_runtime_default`: `auto` | `claude` | `codex`), else (`auto`) **Claude, unless a live Claude window is at or above 90% or rejected** and Codex is available and not limited itself. Usage older than 6 h, and windows already reset, are ignored. A pin or default the machine can't run falls through.
 
 ### Reassign
-When a turn fails on a usage limit, the daemon emits session event `rate_limited {runtime, resets_at, alternatives}`. Apply restarts the state as a **fresh conversation with the full prompt** and a hand-off note on the alternative runtime, records `conversation_reset` (`rate_limited`) and the avoid marker; at most **2 times per state visit**. With no alternative (Codex not installed, a pinned ticket, QA or triage, the cap reached), the ticket goes to **Needs input** saying when the limit resets; answering resumes the same conversation. A rate limit during a requirements review ends it without a verdict.
+A usage limit is ADR-0050's single daemon event `usage_limited`, now with `runtime` (absent ≡ `claude`) and `alternatives` (the other runtimes this daemon can run and doesn't know to be limited; absent ≡ none). The Codex driver reports its own limit the same way. Apply's `agent.usage_limited` first tries to **restart the state as a fresh conversation with the full prompt** and a hand-off note on an alternative, recording `conversation_reset` (`rate_limited`) and the avoid marker, at most **2 times per state visit**. It doesn't when no alternative is left, the ticket is pinned (the gateway empties `alternatives`), the state is QA or triage, or a gate step (requirements review, checks) is running. Then ADR-0050 applies: the ticket is **paused and resumes automatically when the limit resets**, on the same conversation and runtime. The wrapper marks the machine `usage_limited_until` only for a pause, and a machine whose daemon can run Codex keeps claiming work while marked (routing sends new conversations to Codex).
 
 ### Orphans
 A `codex` agent record is killed only when the process matches the persisted pid, start time and an argv of `<codex bin> app-server` (Codex rejects unknown `-c` keys, so no marker argument).
@@ -57,4 +57,5 @@ Codex is Claude-scope only where this ADR says: transcripts/history, one-shot jo
 ## Consequences
 - New tickets on a busy account keep flowing when Claude's windows run out.
 - Codex spend on a subscription is an estimate of API cost, not a bill.
+- A ticket pinned to Claude can still be claimed by a Codex-capable machine while Claude is limited there; it pauses again on its first turn (bounded by ADR-0050).
 - Tech debt: Codex on Windows; Codex transcripts and one-shot jobs; the `claude_session_id` name for thread ids; the price table needs keeping current; a user's own `~/.codex` MCP servers still load; the read-only sandbox blocks network for `dont_ask` `gh` calls.

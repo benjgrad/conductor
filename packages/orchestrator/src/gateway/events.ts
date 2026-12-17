@@ -19,14 +19,6 @@ export function engineEventForSessionEvent(p: SessionEventPayload): EngineEvent 
         claude_session_id: p.data.id,
         ...(p.data.runtime !== undefined ? { runtime: p.data.runtime } : {}),
       };
-    case 'rate_limited':
-      // ADR-0051 §Reassign. The gateway empties `alternatives` for a pinned ticket first.
-      return {
-        type: 'agent.rate_limited',
-        runtime: p.data.runtime,
-        resets_at: p.data.resets_at,
-        alternatives: p.data.alternatives,
-      };
     case 'complete_state':
       // ADR-0011: the transition the agent named and its reason; absent (old daemons, old
       // workflows) stays absent, which apply reads as null (`done`).
@@ -47,6 +39,17 @@ export function engineEventForSessionEvent(p: SessionEventPayload): EngineEvent 
       };
     case 'no_outcome':
       return { type: 'agent.no_outcome', last_output: p.data.last_output };
+    case 'usage_limited':
+      // ADR-0050: the engine pauses the session until the limit window has reset; ADR-0051: or
+      // restarts it on an alternative runtime (the gateway empties them for a pinned ticket).
+      return {
+        type: 'agent.usage_limited',
+        resets_at: p.data.resets_at,
+        limit_type: p.data.limit_type,
+        message: p.data.message,
+        ...(p.data.runtime !== undefined ? { runtime: p.data.runtime } : {}),
+        ...(p.data.alternatives !== undefined ? { alternatives: p.data.alternatives } : {}),
+      };
     case 'exit':
       return {
         type: 'agent.exited',

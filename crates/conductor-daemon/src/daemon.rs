@@ -270,9 +270,6 @@ struct AgentProc {
     runtime: AgentRuntime,
     /// ADR-0009: a requirements reviewer (its conversation is not the session's).
     review: bool,
-    /// ADR-0051: the runtime refused a request in the current turn (`Some(resets_at)`). A turn
-    /// that then ends in an error is a usage-limit stop (`rate_limited`).
-    limit_hit: Option<Option<String>>,
     session: Arc<dyn DriverSession>,
     listener: Option<ListenerId>,
     completed: bool,
@@ -282,6 +279,9 @@ struct AgentProc {
     nudged: bool,
     /// ADR-0035: background jobs the CLI last reported running (`background_tasks_changed`).
     background_tasks: u32,
+    /// ADR-0050: the Claude account hit a usage limit; `usage_limited` was sent and no turn of
+    /// this process is nudged or reported as outcome-less (the engine pauses and kills it).
+    usage_limited: bool,
     /// ADR-0021: its last turn ended (`turn_end`) and no new one was started since. With
     /// `ask_pending` it is parked, which doesn't hold up an update.
     turn_over: bool,
@@ -2025,7 +2025,6 @@ impl Core {
                 claude_session_id: claude_session_id.clone(),
                 runtime,
                 review,
-                limit_hit: None,
                 session: session.clone(),
                 listener: Some(listener),
                 completed: false,
@@ -2033,6 +2032,7 @@ impl Core {
                 nudged: false,
                 turn_over: false,
                 background_tasks: 0,
+                usage_limited: false,
                 last_output: String::new(),
                 stderr_tail: String::new(),
                 exited: false,
@@ -2219,9 +2219,6 @@ impl Core {
                     resets_at.as_deref(),
                     SystemTime::now(),
                 );
-                if *rejected {
-                    a.limit_hit = Some(resets_at.clone());
-                }
             }
             DriverEvent::Output { stream, text } => {
                 // ADR-0049: the agent is working, so a turn is running (also one the CLI started
@@ -2364,47 +2361,6 @@ impl Core {
                 let Some(a) = st.agents.get_mut(&aid) else {
                     return;
                 };
-                // ADR-0051: the turn failed on the usage limit: park and say so; the engine
-                // restarts the state on another runtime or asks a human.
-                let limit = a.limit_hit.take();
-                let is_error = matches!(ev, DriverEvent::TurnEnd { is_error: true, .. });
-                if let Some(resets_at) =
-                    limit.filter(|_| is_error && !a.completed && !a.ask_pending)
-                {
-                    a.ask_pending = true;
-                    let runtime = a.runtime;
-                    let installed =
-                        |r: AgentRuntime| r == AgentRuntime::Claude || self.codex_driver.is_some();
-                    let alternatives: Vec<&str> = self
-                        .usage
-                        .alternatives(runtime, installed, SystemTime::now())
-                        .into_iter()
-                        .map(AgentRuntime::as_str)
-                        .collect();
-                    let text = format!(
-                        "conductor: {} usage limit reached{}; parked",
-                        runtime.as_str(),
-                        resets_at
-                            .as_deref()
-                            .map(|r| format!(" (resets {r})"))
-                            .unwrap_or_default()
-                    );
-                    self.send_output(st, sid, token, "debug", &text);
-                    self.emit(
-                        st,
-                        sid,
-                        token,
-                        json!({
-                            "kind": "rate_limited",
-                            "data": {
-                                "runtime": runtime.as_str(),
-                                "resets_at": resets_at,
-                                "alternatives": alternatives,
-                            },
-                        }),
-                    );
-                    return;
-                }
                 // ADR-0005: turn_end stays in the daemon. After complete_state → end() (kill
                 // after a grace period); after ask_user → parked, alive and idle.
                 if a.completed {
@@ -2424,6 +2380,11 @@ impl Core {
                     }
                 } else if a.ask_pending {
                     // Parked: nothing to do.
+                } else if a.usage_limited {
+                    // ADR-0050: the turn failed on the usage limit. A nudge would fail the same
+                    // way; the engine pauses the session (and kills this process) instead.
+                    let text = "conductor: turn ended on the usage limit; not nudging";
+                    self.send_output(st, sid, token, "debug", text);
                 } else if a.background_tasks > 0 {
                     // ADR-0035: the agent left jobs running and ended its turn to wait for them.
                     // Not an outcome-less turn: the CLI starts a turn of its own when a job
@@ -2440,6 +2401,52 @@ impl Core {
                 }
             }
             DriverEvent::BackgroundTasks { running } => a.background_tasks = *running,
+            DriverEvent::UsageLimited {
+                resets_at_s,
+                limit_type,
+                message,
+            } => {
+                // Once per process: the rate_limit_event and the error result both report it.
+                if a.usage_limited {
+                    return;
+                }
+                a.usage_limited = true;
+                let resets_at = resets_at_s.and_then(|s| u64::try_from(s).ok()).map(|s| {
+                    crate::claude::outcome_server::iso_string(UNIX_EPOCH + Duration::from_secs(s))
+                });
+                // ADR-0051: which runtime hit it, and the others this daemon can run (the
+                // engine restarts the state on one instead of pausing).
+                let runtime = a.runtime;
+                let installed =
+                    |r: AgentRuntime| r == AgentRuntime::Claude || self.codex_driver.is_some();
+                let alternatives: Vec<&str> = self
+                    .usage
+                    .alternatives(runtime, installed, SystemTime::now())
+                    .into_iter()
+                    .map(AgentRuntime::as_str)
+                    .collect();
+                let label = match runtime {
+                    AgentRuntime::Claude => "Claude",
+                    AgentRuntime::Codex => "Codex",
+                };
+                let text = match &resets_at {
+                    Some(t) => format!("conductor: {label} usage limit reached; it resets at {t}"),
+                    None => format!("conductor: {label} usage limit reached; reset time unknown"),
+                };
+                self.send_output(st, sid, token, "debug", &text);
+                self.emit(
+                    st,
+                    sid,
+                    token,
+                    json!({ "kind": "usage_limited", "data": {
+                        "resets_at": resets_at,
+                        "limit_type": limit_type,
+                        "message": message,
+                        "runtime": runtime.as_str(),
+                        "alternatives": alternatives,
+                    } }),
+                );
+            }
             DriverEvent::Exit { code, signal } => {
                 a.exited = true;
                 if let Some(t) = a.end_timer.take() {

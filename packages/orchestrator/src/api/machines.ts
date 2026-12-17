@@ -205,7 +205,17 @@ function toMachineRow(
     agent_runtime_default: agentRuntimeDefault(m.agent_runtime_default),
     agent_runtimes: m.features.includes(DAEMON_FEATURE_CODEX) ? ['claude', 'codex'] : ['claude'],
     agent_usage: agentUsage(m.agent_usage),
+    // ADR-0050: only while the limit window hasn't reset yet.
+    usage_limited_until: usageLimitedUntil(m.usage_limited_until),
   };
+}
+
+/** ADR-0050: `MachineRow.usage_limited_until`: the stored time while it is still ahead. */
+export function usageLimitedUntil(
+  at: Date | null | undefined,
+  now: Date = new Date(),
+): string | null {
+  return at != null && at.getTime() > now.getTime() ? at.toISOString() : null;
 }
 
 export async function listMachineRows(

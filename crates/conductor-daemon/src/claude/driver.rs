@@ -295,6 +295,15 @@ pub enum DriverEvent {
         rejected: bool,
         resets_at: Option<String>,
     },
+    /// ADR-0050: the Claude account hit a usage limit (a time window), from a `rate_limit_event`
+    /// whose status is `rejected` or an error result whose text says so. `resets_at_s`: when the
+    /// window resets (unix seconds), None when the CLI didn't say. Comes before the turn's
+    /// `TurnEnd`; the daemon reports it and nudges no one for that turn.
+    UsageLimited {
+        resets_at_s: Option<i64>,
+        limit_type: Option<String>,
+        message: String,
+    },
     Exit {
         code: Option<i32>,
         signal: Option<String>,
@@ -314,6 +323,7 @@ impl DriverEvent {
             DriverEvent::Spend { .. } => "spend",
             DriverEvent::BackgroundTasks { .. } => "background_tasks",
             DriverEvent::RateLimit { .. } => "rate_limit",
+            DriverEvent::UsageLimited { .. } => "usage_limited",
             DriverEvent::Exit { .. } => "exit",
         }
     }

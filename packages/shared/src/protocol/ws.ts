@@ -423,6 +423,8 @@ export const STDERR_TAIL_CHARS = 4000;
 
 /** Cap on `session_event no_outcome.last_output` (UTF-16 code units, the daemon keeps the tail). */
 export const NO_OUTCOME_OUTPUT_CHARS = 4000;
+/** Cap on `session_event usage_limited.message` (UTF-16 code units). */
+export const USAGE_LIMIT_MESSAGE_CHARS = 1000;
 
 const usage = z.object({
   input_tokens: z.number().int().nonnegative(),
@@ -508,17 +510,24 @@ export const SessionEventPayloadSchema = z.discriminatedUnion('kind', [
     data: z.object({ last_output: z.string().max(NO_OUTCOME_OUTPUT_CHARS) }),
   }),
   /**
-   * ADR-0051: the agent's turn failed because its runtime's subscription usage limit was reached.
-   * The process stays alive and idle (parked, like after ask_user). `alternatives`: the runtimes
-   * this machine could run the state on instead (installed and not known to be limited), best
-   * first. → EngineEvent `agent.rate_limited`.
+   * ADR-0050: the agent's Claude account hit a usage limit (a time window). Seen by the daemon in a
+   * `rate_limit_event` whose status is `rejected`, or in an error result whose text says so.
+   * `resets_at`: when the window resets (null: the CLI didn't say); `limit_type` the CLI's name for
+   * the window (`five_hour`, `seven_day`, …); `message` the CLI's text (capped by the daemon at
+   * USAGE_LIMIT_MESSAGE_CHARS). The daemon nudges no one for that turn; → EngineEvent
+   * `agent.usage_limited`, which pauses the session until the window has reset.
+   * ADR-0051: `runtime` is the runtime that hit it (absent ≡ claude) and `alternatives` the other
+   * runtimes this daemon can run (absent ≡ none); with one, apply restarts the state there as a
+   * fresh conversation instead of pausing.
    */
   z.object({
-    kind: z.literal('rate_limited'),
+    kind: z.literal('usage_limited'),
     data: z.object({
-      runtime: AgentRuntimeSchema,
       resets_at: IsoDateTimeSchema.nullable(),
-      alternatives: z.array(AgentRuntimeSchema).max(AGENT_RUNTIMES.length),
+      limit_type: z.string().max(64).nullable(),
+      message: z.string().max(USAGE_LIMIT_MESSAGE_CHARS),
+      runtime: AgentRuntimeSchema.optional(),
+      alternatives: z.array(AgentRuntimeSchema).max(AGENT_RUNTIMES.length).optional(),
     }),
   }),
   /**

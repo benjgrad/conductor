@@ -94,6 +94,11 @@ import {
   pausedMarkOf,
   RESUMED_HUMAN_QUESTION,
   resumeAnswer,
+  USAGE_LIMIT_COUNTER,
+  USAGE_LIMIT_MAX_AUTO_RESUMES,
+  USAGE_LIMIT_RESUME_TEXT,
+  usageLimitReason,
+  usageLimitResumeAt,
   withoutPausedMark,
   withPausedMark,
 } from './pause.js';
@@ -315,6 +320,10 @@ export const apply: ApplyFn = (def, snapshot, event, now) => {
   const step = new Step(def, snapshot, now);
   const reason = handle(step, event);
   if (reason !== null) return ignore(snapshot, reason);
+  // ADR-0050: an outcome is progress, so the usage-limit pauses in a row start again from zero.
+  if (event.type === 'agent.complete_state' || event.type === 'agent.ask_user') {
+    clearUsageLimitCounter(step);
+  }
   // A finished session keeps no lost-machine or pause pin: a reopen copies the context (ADR-0008).
   if (TERMINAL_STATUSES.has(step.s.status)) {
     step.s.context = withoutPausedMark(withoutMachineLost(step.s.context));
@@ -337,7 +346,11 @@ function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
   }
   // ADR-0048: in any status (a gate step included); onPause ends the step itself.
   if (e.type === 'operator.pause') return onPause(st, e.reason ?? null);
-  if (e.type === 'operator.resume') return onResume(st);
+  if (e.type === 'operator.resume') return onResume(st, true);
+  // ADR-0050: a usage limit pauses like an operator would (a gate step included), and the sweep's
+  // `pause.elapsed` resumes it once the limit window has reset.
+  if (e.type === 'agent.usage_limited') return onUsageLimited(st, e);
+  if (e.type === 'pause.elapsed') return onPauseElapsed(st, e.resume_at);
   // 10-contracts §Lost machines: a revoked machine can never come back, so Cancel only.
   if (isRevokedPark(st.s)) {
     if (e.type === 'human.transition') return 'transition_not_allowed';
@@ -384,8 +397,6 @@ function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
       }
       st.s.claude_session_id = e.claude_session_id;
       return null;
-    case 'agent.rate_limited':
-      return onRateLimited(st, e);
     case 'agent.complete_state':
       return onComplete(st, e);
     case 'agent.ask_user':
@@ -848,6 +859,7 @@ function onFreshConversation(
 function pausedRefusal(e: EngineEvent): ApplyIgnoreReason | null {
   switch (e.type) {
     case 'operator.resume':
+    case 'pause.elapsed':
     case 'operator.cancel':
     case 'spend.reported':
     case 'agent.claude_session_id':
@@ -881,8 +893,11 @@ function bankPausedWallTime(st: Step): void {
   s.state_entered_at = st.now.toISOString();
 }
 
+/** ADR-0050: what a usage-limit pause adds to the mark (an operator's pause adds nothing). */
+type PauseCause = Pick<PausedMark, 'cause' | 'resume_at'>;
+
 /** `operator.pause`: any non-terminal status but `paused` (terminal ones never reach here). */
-function onPause(st: Step, reason: string | null): ApplyIgnoreReason | null {
+function onPause(st: Step, reason: string | null, cause?: PauseCause): ApplyIgnoreReason | null {
   const s = st.s;
   if (s.status === 'paused' || TERMINAL_STATUSES.has(s.status)) return 'wrong_status';
   const from = s.status as PausedMark['status'];
@@ -915,6 +930,7 @@ function onPause(st: Step, reason: string | null): ApplyIgnoreReason | null {
     reason,
     resumed: false,
     step: stepKind,
+    ...cause,
   });
   // The claim never takes a ticket whose session is paused; keep its ticket off `ready`.
   if (from === 'queued') st.ticket('in_progress');
@@ -922,11 +938,59 @@ function onPause(st: Step, reason: string | null): ApplyIgnoreReason | null {
   return null;
 }
 
-/** `operator.resume`: only while `paused`; back where the pause left it. */
-function onResume(st: Step): ApplyIgnoreReason | null {
+/**
+ * ADR-0050 `agent.usage_limited`: pause (as `operator.pause`) a session whose agent is starting or
+ * running, with `resume_at` for the sweep; past USAGE_LIMIT_MAX_AUTO_RESUMES pauses in a row with
+ * no outcome, no `resume_at` (a human resumes it).
+ */
+function onUsageLimited(
+  st: Step,
+  e: Extract<EngineEvent, { type: 'agent.usage_limited' }>,
+): ApplyIgnoreReason | null {
+  const s = st.s;
+  if (s.status !== 'assigned' && s.status !== 'running') return 'wrong_status';
+  // ADR-0051: another runtime takes over when it can; else pause until the limit resets.
+  if (switchRuntime(st, e)) return null;
+  const hits = (s.retry_counters[USAGE_LIMIT_COUNTER] ?? 0) + 1;
+  s.retry_counters = { ...s.retry_counters, [USAGE_LIMIT_COUNTER]: hits };
+  const resumeAt =
+    hits > USAGE_LIMIT_MAX_AUTO_RESUMES ? null : usageLimitResumeAt(st.now, e.resets_at);
+  return onPause(st, usageLimitReason(e.limit_type, resumeAt, hits - 1), {
+    cause: 'usage_limit',
+    resume_at: resumeAt?.toISOString() ?? null,
+  });
+}
+
+/** ADR-0050 `pause.elapsed`: only the usage-limit pause it was armed for resumes. */
+function onPauseElapsed(st: Step, resumeAt: string): ApplyIgnoreReason | null {
+  const mark = pausedMarkOf(st.s.context);
+  if (
+    st.s.status !== 'paused' ||
+    mark?.cause !== 'usage_limit' ||
+    mark.resume_at == null ||
+    Date.parse(mark.resume_at) !== Date.parse(resumeAt)
+  ) {
+    return 'stale_timer';
+  }
+  return onResume(st, false);
+}
+
+function clearUsageLimitCounter(st: Step): void {
+  if (!(USAGE_LIMIT_COUNTER in st.s.retry_counters)) return;
+  const counters = { ...st.s.retry_counters };
+  delete counters[USAGE_LIMIT_COUNTER];
+  st.s.retry_counters = counters;
+}
+
+/**
+ * `operator.resume` (`byHuman`) or an elapsed usage-limit pause: only while `paused`; back where
+ * the pause left it. A human's resume also starts the usage-limit count again (ADR-0050).
+ */
+function onResume(st: Step, byHuman: boolean): ApplyIgnoreReason | null {
   const s = st.s;
   if (s.status !== 'paused') return 'wrong_status';
   const mark = pausedMarkOf(s.context);
+  if (byHuman) clearUsageLimitCounter(st);
   const name = s.workflow_state;
   const state = name === null ? undefined : st.def.states[name];
   s.state_entered_at = st.now.toISOString();
@@ -963,7 +1027,10 @@ function onResume(st: Step): ApplyIgnoreReason | null {
   if (state?.type === 'agent') {
     s.pending_answer = {
       input_request_id: s.pending_answer?.input_request_id ?? null,
-      answer: resumeAnswer(s.pending_answer?.answer ?? null),
+      answer: resumeAnswer(
+        s.pending_answer?.answer ?? null,
+        mark?.cause === 'usage_limit' ? USAGE_LIMIT_RESUME_TEXT : undefined,
+      ),
     };
   }
   s.context =
@@ -1180,19 +1247,6 @@ function rateLimitCounterKey(state: string, visit: number): string {
   return `rate_limit_switch:${state}:${visit}`;
 }
 
-/** "Claude usage limit reached (resets 2026-12-15T18:00:00.000Z)". */
-function rateLimitedWhy(runtime: AgentRuntime, resetsAt: string | null): string {
-  const label = AGENT_RUNTIME_LABELS[runtime];
-  return resetsAt !== null
-    ? `${label} usage limit reached (resets ${resetsAt})`
-    : `${label} usage limit reached (reset time unknown)`;
-}
-
-/** The question when no other runtime can take over a rate-limited turn. */
-export function rateLimitedQuestion(runtime: AgentRuntime, resetsAt: string | null): string {
-  return `${rateLimitedWhy(runtime, resetsAt)}. Answer to resume once it has reset: the agent continues on ${AGENT_RUNTIME_LABELS[runtime]} where it stopped.`;
-}
-
 /** The prompt section a usage-limit restart adds (render.ts `handoff`). */
 export function rateLimitHandoff(from: AgentRuntime, to: AgentRuntime): string {
   return `This state was started by a ${AGENT_RUNTIME_LABELS[from]} agent that stopped at its usage limit; you are continuing it on ${AGENT_RUNTIME_LABELS[to]} in a fresh conversation. Check \`git status\` and \`git log\` in the worktree for what it already did, keep the useful work, and finish the state.`;
@@ -1217,36 +1271,31 @@ function rememberConversation(st: Step, id: string, runtime: AgentRuntime | unde
 }
 
 /**
- * ADR-0051 §Reassign: the worker's turn failed on `runtime`'s usage limit (the process is parked).
- * With an alternative runtime, fewer than RATE_LIMIT_SWITCHES_MAX switches in this visit and the
+ * ADR-0051 §Reassign: the worker's turn failed on `runtime`'s usage limit. With an alternative
+ * runtime, fewer than RATE_LIMIT_SWITCHES_MAX switches in this visit, no gate step running and the
  * worker's own conversation (not a QA or triage one): end the process, forget the conversation and
  * start the state again as a fresh conversation (the full prompt plus a hand-off section), with the
- * avoid marker steering routing (`chooseAgentRuntime`) to the alternative. Otherwise outcome
- * `ask_user` with the reset time; the answer resumes the parked conversation on `runtime`.
+ * avoid marker steering routing (`chooseAgentRuntime`) to the alternative, and return true.
+ * Otherwise false: the caller pauses until the limit resets (ADR-0050).
  */
-function onRateLimited(
+function switchRuntime(
   st: Step,
-  e: Extract<EngineEvent, { type: 'agent.rate_limited' }>,
-): ApplyIgnoreReason | null {
+  e: Extract<EngineEvent, { type: 'agent.usage_limited' }>,
+): boolean {
   const state = st.state;
   const name = st.stateName;
-  if (state?.type !== 'agent' || name === null) return 'unexpected_event';
-  if (!AGENT_ACTIVE.has(st.s.status)) return 'wrong_status';
   const s = st.s;
-  const to = e.alternatives.find((r) => r !== e.runtime);
+  if (state?.type !== 'agent' || name === null || s.step != null) return false;
+  if (!AGENT_ACTIVE.has(s.status) || s.machine_id === null) return false;
+  if (isQaState(state) || isTriageState(state)) return false;
+  const from: AgentRuntime = e.runtime ?? 'claude';
+  const to = (e.alternatives ?? []).find((r) => r !== from);
+  if (to === undefined) return false;
   const key = rateLimitCounterKey(name, s.state_visits[name] ?? 1);
   const taken = s.retry_counters[key] ?? 0;
-  if (
-    to === undefined ||
-    taken >= RATE_LIMIT_SWITCHES_MAX ||
-    isQaState(state) ||
-    isTriageState(state) ||
-    s.machine_id === null
-  ) {
-    return onAskUser(st, rateLimitedQuestion(e.runtime, e.resets_at));
-  }
+  if (taken >= RATE_LIMIT_SWITCHES_MAX) return false;
   s.retry_counters = { ...s.retry_counters, [key]: taken + 1 };
-  releaseAgent(st, `${AGENT_RUNTIME_LABELS[e.runtime]} usage limit reached`);
+  releaseAgent(st, `${AGENT_RUNTIME_LABELS[from]} usage limit reached`);
   const old = s.claude_session_id;
   s.claude_session_id = null;
   if (old !== null) conversationReset(st, old, 'rate_limited');
@@ -1254,17 +1303,17 @@ function onRateLimited(
     e.resets_at !== null && Date.parse(e.resets_at) > st.now.getTime()
       ? new Date(Date.parse(e.resets_at)).toISOString()
       : new Date(st.now.getTime() + RATE_LIMIT_AVOID_DEFAULT_MS).toISOString();
-  const avoid: AgentRuntimeAvoid = { runtime: e.runtime, until };
+  const avoid: AgentRuntimeAvoid = { runtime: from, until };
   s.context = { ...s.context, [AGENT_RUNTIME_AVOID_KEY]: avoid };
   const answer = s.pending_answer?.answer ?? null;
   st.emit(
     startSession(st, name, state, {
       attachment: null,
       answer,
-      handoff: rateLimitHandoff(e.runtime, to),
+      handoff: rateLimitHandoff(from, to),
     }),
   );
-  return null;
+  return true;
 }
 
 /**
@@ -2307,12 +2356,6 @@ function handleStep(
         true,
       );
       return null;
-    case 'agent.rate_limited':
-      // ADR-0051: a reviewer is never moved to another runtime; a human decides.
-      if (r.phase !== 'review') return 'unexpected_event';
-      if (!AGENT_ACTIVE.has(s.status)) return 'wrong_status';
-      reviewNoVerdict(st, spec, r, rateLimitedWhy(e.runtime, e.resets_at), false);
-      return null;
     case 'agent.no_outcome':
       // The daemon has already nudged this reviewer once (U-028).
       if (r.phase !== 'review') return 'unexpected_event';
@@ -2411,7 +2454,9 @@ function handleStep(
       return null;
     case 'operator.pause':
     case 'operator.resume':
-      // `handle` takes both before a step is looked at.
+    case 'agent.usage_limited':
+    case 'pause.elapsed':
+      // `handle` takes these before a step is looked at.
       return 'wrong_status';
     case 'operator.message':
       // A human's message hands the ticket back to the worker (out of an agent state): while the

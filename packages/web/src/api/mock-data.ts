@@ -1473,6 +1473,7 @@ export function mockMachines(now: Date): MachineDetail[] {
           observed_at: '2026-10-22T12:00:00.000Z',
         },
       ],
+      usage_limited_until: null,
       os: 'darwin',
       arch: 'arm64',
       repos: [
@@ -1560,6 +1561,7 @@ export function mockMachines(now: Date): MachineDetail[] {
       agent_runtime_default: 'auto',
       agent_runtimes: ['claude'],
       agent_usage: null,
+      usage_limited_until: null,
       os: 'linux',
       arch: 'x64',
       repos: [{ remote: null, path: '/home/ben/scratch', mode: 'reference', default_branch: null }],

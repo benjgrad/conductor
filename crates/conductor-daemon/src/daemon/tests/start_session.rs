@@ -85,7 +85,7 @@ async fn creates_the_worktree_on_the_session_branch_spawns_the_driver_and_forwar
 
     assert_eq!(
         c.data("claude_session_id")[0],
-        json!({ "id": opts.claude_session_id })
+        json!({ "id": opts.claude_session_id, "runtime": "claude" })
     );
     assert_eq!(
         c.data("complete_state")[0],
@@ -508,6 +508,42 @@ async fn u_028_a_second_outcome_less_turn_emits_no_outcome_parked_an_answer_re_a
         [json!({ "result": { "done": true } })]
     );
     assert_eq!(c.events(Some("no_outcome")).len(), 1);
+    c.done().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn adr_0050_a_usage_limit_is_reported_once_and_the_turn_is_neither_nudged_nor_no_outcome() {
+    let c = Ctx::new().await;
+    let limited = |resets_at_s: Option<i64>, limit_type: Option<&str>| {
+        FakeTurnAction::Emit(DriverEvent::UsageLimited {
+            resets_at_s,
+            limit_type: limit_type.map(String::from),
+            message: "Claude AI usage limit reached|1797451200".into(),
+        })
+    };
+    // The rate_limit_event and the error result both report it: one session event.
+    let drv = driver(script(vec![vec![
+        say("working"),
+        limited(Some(1_797_451_200), Some("five_hour")),
+        limited(None, None),
+    ]]));
+    c.make(drv.clone(), Make::default());
+    c.registered_and_asked().await;
+    c.send(&c.start(Uuid::new_v4(), json!({}), 1).msg);
+    let ev = c.first_data("usage_limited").await;
+    assert_eq!(
+        ev,
+        json!({
+            "resets_at": "2026-12-16T20:00:00.000Z",
+            "limit_type": "five_hour",
+            "message": "Claude AI usage limit reached|1797451200",
+            "runtime": "claude",
+        })
+    );
+    wait_ms(50).await;
+    assert_eq!(c.events(Some("usage_limited")).len(), 1);
+    assert!(drv.last().unwrap().inputs().is_empty(), "no nudge");
+    assert!(c.events(Some("no_outcome")).is_empty());
     c.done().await;
 }
 

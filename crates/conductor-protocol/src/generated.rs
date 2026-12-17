@@ -5492,116 +5492,6 @@ impl ::std::convert::TryFrom<::std::string::String> for ProtocolErrorPayloadCode
         value.parse()
     }
 }
-///`RateLimitedEventData`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
-pub struct RateLimitedEventData {
-    pub alternatives: ::std::vec::Vec<RateLimitedEventDataAlternativesItem>,
-    #[serde(deserialize_with = "::std::option::Option::deserialize")]
-    pub resets_at: ::std::option::Option<IsoDateTime>,
-    pub runtime: RateLimitedEventDataRuntime,
-}
-///`RateLimitedEventDataAlternativesItem`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum RateLimitedEventDataAlternativesItem {
-    #[serde(rename = "claude")]
-    Claude,
-    #[serde(rename = "codex")]
-    Codex,
-}
-impl ::std::fmt::Display for RateLimitedEventDataAlternativesItem {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Claude => f.write_str("claude"),
-            Self::Codex => f.write_str("codex"),
-        }
-    }
-}
-impl ::std::str::FromStr for RateLimitedEventDataAlternativesItem {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "claude" => Ok(Self::Claude),
-            "codex" => Ok(Self::Codex),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for RateLimitedEventDataAlternativesItem {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for RateLimitedEventDataAlternativesItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-///`RateLimitedEventDataRuntime`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum RateLimitedEventDataRuntime {
-    #[serde(rename = "claude")]
-    Claude,
-    #[serde(rename = "codex")]
-    Codex,
-}
-impl ::std::fmt::Display for RateLimitedEventDataRuntime {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Claude => f.write_str("claude"),
-            Self::Codex => f.write_str("codex"),
-        }
-    }
-}
-impl ::std::str::FromStr for RateLimitedEventDataRuntime {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "claude" => Ok(Self::Claude),
-            "codex" => Ok(Self::Codex),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for RateLimitedEventDataRuntime {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for RateLimitedEventDataRuntime {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`RegisterPayload`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct RegisterPayload {
@@ -6338,8 +6228,8 @@ pub enum SessionEventPayload {
     AskUser(AskUserEventData),
     #[serde(rename = "no_outcome")]
     NoOutcome(NoOutcomeEventData),
-    #[serde(rename = "rate_limited")]
-    RateLimited(RateLimitedEventData),
+    #[serde(rename = "usage_limited")]
+    UsageLimited(UsageLimitedEventData),
     #[serde(rename = "exit")]
     Exit(ExitEventData),
     #[serde(rename = "cmd_exit")]
@@ -6378,9 +6268,9 @@ impl ::std::convert::From<NoOutcomeEventData> for SessionEventPayload {
         Self::NoOutcome(value)
     }
 }
-impl ::std::convert::From<RateLimitedEventData> for SessionEventPayload {
-    fn from(value: RateLimitedEventData) -> Self {
-        Self::RateLimited(value)
+impl ::std::convert::From<UsageLimitedEventData> for SessionEventPayload {
+    fn from(value: UsageLimitedEventData) -> Self {
+        Self::UsageLimited(value)
     }
 }
 impl ::std::convert::From<ExitEventData> for SessionEventPayload {
@@ -7295,6 +7185,221 @@ impl ::std::convert::TryFrom<&str> for UpdateFailedStage {
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for UpdateFailedStage {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`UsageLimitedEventData`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct UsageLimitedEventData {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub alternatives: ::std::vec::Vec<UsageLimitedEventDataAlternativesItem>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub limit_type: ::std::option::Option<UsageLimitedEventDataLimitType>,
+    pub message: UsageLimitedEventDataMessage,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub resets_at: ::std::option::Option<IsoDateTime>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub runtime: ::std::option::Option<UsageLimitedEventDataRuntime>,
+}
+///`UsageLimitedEventDataAlternativesItem`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum UsageLimitedEventDataAlternativesItem {
+    #[serde(rename = "claude")]
+    Claude,
+    #[serde(rename = "codex")]
+    Codex,
+}
+impl ::std::fmt::Display for UsageLimitedEventDataAlternativesItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Claude => f.write_str("claude"),
+            Self::Codex => f.write_str("codex"),
+        }
+    }
+}
+impl ::std::str::FromStr for UsageLimitedEventDataAlternativesItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for UsageLimitedEventDataAlternativesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UsageLimitedEventDataAlternativesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`UsageLimitedEventDataLimitType`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct UsageLimitedEventDataLimitType(::std::string::String);
+impl ::std::ops::Deref for UsageLimitedEventDataLimitType {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<UsageLimitedEventDataLimitType> for ::std::string::String {
+    fn from(value: UsageLimitedEventDataLimitType) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for UsageLimitedEventDataLimitType {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 64usize {
+            return Err("longer than 64 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for UsageLimitedEventDataLimitType {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UsageLimitedEventDataLimitType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for UsageLimitedEventDataLimitType {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`UsageLimitedEventDataMessage`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct UsageLimitedEventDataMessage(::std::string::String);
+impl ::std::ops::Deref for UsageLimitedEventDataMessage {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<UsageLimitedEventDataMessage> for ::std::string::String {
+    fn from(value: UsageLimitedEventDataMessage) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for UsageLimitedEventDataMessage {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 1000usize {
+            return Err("longer than 1000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for UsageLimitedEventDataMessage {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UsageLimitedEventDataMessage {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for UsageLimitedEventDataMessage {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`UsageLimitedEventDataRuntime`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum UsageLimitedEventDataRuntime {
+    #[serde(rename = "claude")]
+    Claude,
+    #[serde(rename = "codex")]
+    Codex,
+}
+impl ::std::fmt::Display for UsageLimitedEventDataRuntime {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Claude => f.write_str("claude"),
+            Self::Codex => f.write_str("codex"),
+        }
+    }
+}
+impl ::std::str::FromStr for UsageLimitedEventDataRuntime {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for UsageLimitedEventDataRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UsageLimitedEventDataRuntime {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,

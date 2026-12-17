@@ -1131,7 +1131,9 @@ class Gateway implements DaemonGateway {
 
       // ADR-0051 §Reassign: a ticket pinned to a runtime is never moved off it.
       const applied =
-        event.type === 'agent.rate_limited' && (await ticketPinned(tx, sessionId))
+        event.type === 'agent.usage_limited' &&
+        event.alternatives !== undefined &&
+        (await ticketPinned(tx, sessionId))
           ? { ...event, alternatives: [] }
           : event;
       const res = await this.engine.applyEvent(sessionId, applied, { tx, fencingToken: token });

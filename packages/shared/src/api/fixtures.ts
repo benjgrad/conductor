@@ -461,6 +461,7 @@ export const MACHINE_ROW_FIXTURES: Record<'online' | 'revoked', MachineRow> = {
         observed_at: ts,
       },
     ],
+    usage_limited_until: null,
   },
   revoked: {
     id: 'b1c2d3e4-f5a6-4b7c-9d8e-0f1a2b3c4d5e',
@@ -493,6 +494,7 @@ export const MACHINE_ROW_FIXTURES: Record<'online' | 'revoked', MachineRow> = {
     agent_runtime_default: 'auto',
     agent_runtimes: ['claude'],
     agent_usage: null,
+    usage_limited_until: null,
   },
 };
 

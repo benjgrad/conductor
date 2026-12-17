@@ -707,13 +707,6 @@
     "array": false
   },
   {
-    "file": "SESSION_EVENT_FIXTURES.rate_limited.json",
-    "export": "SESSION_EVENT_FIXTURES",
-    "key": "rate_limited",
-    "schema": "SessionEventPayload",
-    "array": false
-  },
-  {
     "file": "SESSION_EVENT_FIXTURES.spend.json",
     "export": "SESSION_EVENT_FIXTURES",
     "key": "spend",
@@ -724,6 +717,13 @@
     "file": "SESSION_EVENT_FIXTURES.started.json",
     "export": "SESSION_EVENT_FIXTURES",
     "key": "started",
+    "schema": "SessionEventPayload",
+    "array": false
+  },
+  {
+    "file": "SESSION_EVENT_FIXTURES.usage_limited.json",
+    "export": "SESSION_EVENT_FIXTURES",
+    "key": "usage_limited",
     "schema": "SessionEventPayload",
     "array": false
   },
@@ -791,13 +791,6 @@
     "array": false
   },
   {
-    "file": "SESSION_EVENT_MESSAGE_FIXTURES.rate_limited.json",
-    "export": "SESSION_EVENT_MESSAGE_FIXTURES",
-    "key": "rate_limited",
-    "schema": "DaemonToOrchestrator",
-    "array": false
-  },
-  {
     "file": "SESSION_EVENT_MESSAGE_FIXTURES.spend.json",
     "export": "SESSION_EVENT_MESSAGE_FIXTURES",
     "key": "spend",
@@ -808,6 +801,13 @@
     "file": "SESSION_EVENT_MESSAGE_FIXTURES.started.json",
     "export": "SESSION_EVENT_MESSAGE_FIXTURES",
     "key": "started",
+    "schema": "DaemonToOrchestrator",
+    "array": false
+  },
+  {
+    "file": "SESSION_EVENT_MESSAGE_FIXTURES.usage_limited.json",
+    "export": "SESSION_EVENT_MESSAGE_FIXTURES",
+    "key": "usage_limited",
     "schema": "DaemonToOrchestrator",
     "array": false
   },

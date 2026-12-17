@@ -111,6 +111,11 @@ export const MachineRowSchema = MachineDtoSchema.extend({
    */
   skip_permissions_default: z.boolean().default(false),
   /**
+   * ADR-0050: the machine's Claude account hit a usage limit; it is given no work until then.
+   * null = not limited (or the window has already reset). Absent from older servers ≡ null.
+   */
+  usage_limited_until: IsoDateTimeSchema.nullable().default(null),
+  /**
    * ADR-0039: the machine's daemon advertises DAEMON_FEATURE_PERMISSION_MODE, so skip permissions
    * takes effect there. Absent from older servers ≡ false.
    */

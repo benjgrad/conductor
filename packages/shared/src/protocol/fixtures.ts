@@ -147,9 +147,15 @@ export const SESSION_EVENT_FIXTURES: {
     kind: 'no_outcome',
     data: { last_output: 'I think the endpoint works now.' },
   },
-  rate_limited: {
-    kind: 'rate_limited',
-    data: { runtime: 'claude', resets_at: '2026-01-01T05:00:00.000Z', alternatives: ['codex'] },
+  usage_limited: {
+    kind: 'usage_limited',
+    data: {
+      resets_at: '2026-12-16T20:00:00.000Z',
+      limit_type: 'five_hour',
+      message: 'Claude AI usage limit reached|1797451200',
+      runtime: 'claude',
+      alternatives: ['codex'],
+    },
   },
   action_result: {
     kind: 'action_result',
@@ -213,7 +219,7 @@ export const SESSION_EVENT_MESSAGE_FIXTURES: Record<SessionEventKind, DaemonToOr
   heartbeat: sessionEvent('heartbeat', 18),
   no_outcome: sessionEvent('no_outcome', 19),
   action_result: sessionEvent('action_result', 20),
-  rate_limited: sessionEvent('rate_limited', 23),
+  usage_limited: sessionEvent('usage_limited', 42),
 };
 
 export const DAEMON_FIXTURES: {

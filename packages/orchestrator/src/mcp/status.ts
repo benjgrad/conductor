@@ -82,7 +82,7 @@ const KIND_TEXT: Record<InputRequestKind, string> = {
 };
 
 export interface StatusLineInput {
-  card: CardLike & Pick<BoardCard, 'workflow_state'>;
+  card: CardLike & Pick<BoardCard, 'workflow_state'> & Partial<Pick<BoardCard, 'paused'>>;
   waiting: WaitingOn;
   /** The current state's column title (defaults to the state name). */
   stateTitle?: string | null;
@@ -165,7 +165,7 @@ export function statusLine({
         return 'Cancelled: nothing runs. reopen_ticket sends it back to the agent.';
       }
       if (card.status === 'paused') {
-        return 'Paused: nothing runs and it holds no machine. resume_ticket sends it back to work.';
+        return pausedLine(card.paused);
       }
       if (ticketStatus === 'backlog') {
         return 'In the backlog: no agent picks it up until move_ticket sends it to the queue.';
@@ -174,6 +174,16 @@ export function statusLine({
         ? 'Failed: nothing runs. reopen_ticket sends it back to the agent.'
         : 'Finished: nothing runs.';
   }
+}
+
+/** ADR-0048 / ADR-0050: why a paused ticket is paused, and whether it resumes by itself. */
+function pausedLine(paused: BoardCard['paused']): string {
+  if (paused?.usage_limit) {
+    return paused.resumes_at !== null
+      ? `Paused: the Claude usage limit was reached; conductor resumes it automatically at ${paused.resumes_at}. resume_ticket resumes it now.`
+      : 'Paused: the Claude usage limit was reached again and again without progress, so it waits for you. resume_ticket sends it back to work.';
+  }
+  return 'Paused: nothing runs and it holds no machine. resume_ticket sends it back to work.';
 }
 
 export const STATUS_REPORT_MAX = 1200;

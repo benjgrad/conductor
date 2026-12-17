@@ -550,3 +550,32 @@ describe('claimWork and the Backlog (06 §Backlog)', () => {
     expect(await claimed(m)).toBe(t);
   });
 });
+
+describe('claimWork: a usage-limited machine (ADR-0050)', () => {
+  it('gets no work until its usage_limited_until has passed', async () => {
+    const scope = await newAccount(db.pool);
+    const m = await machine(scope, [repo('/src/u', 'github.com/org/u')]);
+    const t = await ticket(scope, 'github.com/org/u');
+    await db.pool.query(
+      "UPDATE machine SET usage_limited_until = now() + interval '1 hour' WHERE id = $1",
+      [m],
+    );
+    expect(await claim(m)).toEqual({ status: 'no_work', reason: 'usage_limited' });
+    await db.pool.query(
+      "UPDATE machine SET usage_limited_until = now() - interval '1 second' WHERE id = $1",
+      [m],
+    );
+    expect(await claimed(m)).toBe(t);
+  });
+
+  it('ADR-0051: a machine that can run Codex keeps claiming while Claude is limited', async () => {
+    const scope = await newAccount(db.pool);
+    const m = await machine(scope, [repo('/src/c', 'github.com/org/c')]);
+    const t = await ticket(scope, 'github.com/org/c');
+    await db.pool.query(
+      "UPDATE machine SET usage_limited_until = now() + interval '1 hour', features = '{codex}' WHERE id = $1",
+      [m],
+    );
+    expect(await claimed(m)).toBe(t);
+  });
+});

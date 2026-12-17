@@ -127,7 +127,6 @@ export const DAEMON_FEATURES = [
   DAEMON_FEATURE_CODEX,
 ] as const;
 
-
 /** M1-T11: a newer connection for the same machine id replaced this one. */
 export const CLOSE_REPLACED = 4000;
 /** The machine was revoked while connected; the daemon stops reconnecting and exits non-zero. */

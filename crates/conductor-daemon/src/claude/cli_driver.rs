@@ -44,8 +44,8 @@ use crate::claude::edit_guard::write_edit_guard;
 use crate::claude::outcome_server::{
     ATTACH_FILE_TOOL, AttachFileHandler, AttachFileRequest, OUTCOME_TOOL_NAMES, OutcomeHandlers,
     OutcomeRegisterOptions, OutcomeRegistration, OutcomeServer, PERMISSION_TOOL, PUBLISH_PAGE_TOOL,
-    PublishPageHandler, RUN_GATE_TOOL, RunGateHandler, SAVE_MEMORY_TOOL, SaveMemoryHandler,
-    checked_transitions,
+    PublishPageHandler, RUN_GATE_TOOL, RunGateHandler, SAVE_MEMORY_TOOL, SET_BRANCH_TOOL,
+    SaveMemoryHandler, SetBranchHandler, checked_transitions,
 };
 use crate::claude::stream_parser::{ParsedLine, parse_stream_line};
 use crate::platform::Platform;
@@ -572,6 +572,8 @@ pub fn build_claude_args(
         .chain(memory_target(opts).map(|_| SAVE_MEMORY_TOOL))
         // R4: and run the gate's checks, when a transition runs any.
         .chain(run_gate_handler(opts).map(|_| RUN_GATE_TOOL))
+        // 10-contracts §Set branch: and rename its branch when asked to.
+        .chain(set_branch_handler(opts).map(|_| SET_BRANCH_TOOL))
         .collect();
     args.extend([
         "--mcp-config".into(),
@@ -1206,6 +1208,7 @@ impl CliDriver {
                 publish_target(&opts),
                 memory_target(&opts),
                 run_gate_handler(&opts),
+                set_branch_handler(&opts),
             ),
             OutcomeRegisterOptions {
                 transitions: opts.transitions.clone(),
@@ -1379,6 +1382,15 @@ fn run_gate_handler(opts: &DriverStartOptions) -> Option<RunGateHandler> {
     (!checked_transitions(opts.transitions.as_deref()).is_empty()).then(|| hook.0.clone())
 }
 
+/// 10-contracts §Set branch: the session's `set_branch` handler: a working agent's, never a
+/// reviewer's, exactly when the outcome server lists the tool.
+fn set_branch_handler(opts: &DriverStartOptions) -> Option<SetBranchHandler> {
+    opts.set_branch
+        .as_ref()
+        .filter(|_| !opts.review)
+        .map(|h| h.0.clone())
+}
+
 /// `publish_page`'s handler: posts to `target`'s orchestrator (ADR-0038).
 fn publish_handler(target: AttachTarget) -> PublishPageHandler {
     let client = reqwest::Client::builder()
@@ -1430,6 +1442,7 @@ fn handlers(
     publish: Option<AttachTarget>,
     remember: Option<AttachTarget>,
     run_gate: Option<RunGateHandler>,
+    set_branch: Option<SetBranchHandler>,
 ) -> OutcomeHandlers {
     let (a, c, p) = (shared.clone(), shared.clone(), shared.clone());
     OutcomeHandlers {
@@ -1470,6 +1483,7 @@ fn handlers(
         on_publish_page: publish.map(publish_handler),
         on_save_memory: remember.map(memory_handler),
         on_run_gate: run_gate,
+        on_set_branch: set_branch,
     }
 }
 

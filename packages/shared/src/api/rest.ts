@@ -185,6 +185,11 @@ export const API_PATHS = {
    * → 201 SaveMemoryResponse (saved for the session's account; the same name again updates it).
    */
   daemonSessionMemories: (sessionId: string) => `/api/daemon/sessions/${sessionId}/memories`,
+  /**
+   * POST SetBranchRequest for the session's agent's `set_branch` (machine credential) → 200
+   * SetBranchResponse; 409 while the branch is published (10-contracts §Set branch).
+   */
+  daemonSessionBranch: (sessionId: string) => `/api/daemon/sessions/${sessionId}/branch`,
   /** ADR-0047: GET → Memory[] (the signed-in account's saved agent memories, newest first). */
   memories: '/api/memories',
   /** ADR-0047: DELETE → 204 (one of the account's memories; another account's id is 404). */
@@ -1488,6 +1493,12 @@ export const ApiErrorSchema = z.object({
       'gone',
       /** ADR-0047: the account already has MEMORIES_PER_ACCOUNT_MAX memories (409). */
       'memory_limit',
+      /** 10-contracts §Set branch: `from` is no longer the session's branch (409). */
+      'branch_changed',
+      /** 10-contracts §Set branch: an earlier session of the ticket ran on the branch (409). */
+      'branch_shared',
+      /** 10-contracts §Set branch: another live session on the repo is on the new name (409). */
+      'branch_taken',
     ]),
     message: z.string(),
     /** Validation details (zod issues / validator rule failures). */

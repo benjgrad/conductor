@@ -89,6 +89,9 @@ pub struct DriverStartOptions {
     /// R4: runs the agent's `run_gate` (the daemon gives a working agent one; the driver lists
     /// the tool only when a transition runs checks, never for a reviewer).
     pub run_gate: Option<RunGateHook>,
+    /// 10-contracts §Set branch: renames the session branch for the agent's `set_branch` (the
+    /// daemon gives a working agent one; never for a reviewer).
+    pub set_branch: Option<SetBranchHook>,
     /// R7 (`forces_dont_ask`): the state's tools add `bash_readonly` and no write alias, so the
     /// agent runs in `--permission-mode dontAsk` with no prompts, like a reviewer, and its shell
     /// stays read-only. Skip permissions is ignored. Unlike `review`, it keeps its MCP servers,
@@ -109,6 +112,22 @@ impl PartialEq for RunGateHook {
 impl std::fmt::Debug for RunGateHook {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("RunGateHook")
+    }
+}
+
+/// 10-contracts §Set branch: the `set_branch` handler, compared by identity like `RunGateHook`.
+#[derive(Clone)]
+pub struct SetBranchHook(pub crate::claude::outcome_server::SetBranchHandler);
+
+impl PartialEq for SetBranchHook {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for SetBranchHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SetBranchHook")
     }
 }
 
@@ -142,6 +161,7 @@ impl DriverStartOptions {
             save_memories: false,
             skip_permissions: false,
             run_gate: None,
+            set_branch: None,
             dont_ask: false,
         }
     }

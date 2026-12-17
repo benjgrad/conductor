@@ -332,6 +332,27 @@ fn allows_run_gate_only_with_a_handler_and_a_checked_transition() {
     assert!(!allowed(&o).contains(RUN_GATE_TOOL));
 }
 
+/// 10-contracts §Set branch: `--allowedTools` gets set_branch only with a handler, never for a
+/// reviewer: exactly when the outcome server lists it.
+#[test]
+fn allows_set_branch_only_with_a_handler_and_never_for_a_reviewer() {
+    use crate::claude::driver::SetBranchHook;
+    use crate::claude::outcome_server::SET_BRANCH_TOOL;
+    let allowed = |o: &DriverStartOptions| {
+        let args = build_claude_args(o, "{}", "/tmp/s/settings.json", &PermissionArgs::Host);
+        let i = args.iter().position(|a| a == "--allowedTools").unwrap();
+        args[i + 1].clone()
+    };
+    let mut o = base_opts();
+    assert!(!allowed(&o).contains(SET_BRANCH_TOOL));
+    o.set_branch = Some(SetBranchHook(std::sync::Arc::new(|_| {
+        Box::pin(async { Ok(String::new()) })
+    })));
+    assert!(allowed(&o).contains(SET_BRANCH_TOOL));
+    o.review = true;
+    assert!(!allowed(&o).contains(SET_BRANCH_TOOL));
+}
+
 /// ADR-0038: `--allowedTools` gets publish_page only for a state with the `pages` tool, and only
 /// with an attach target (the orchestrator to post to); a reviewer gets neither.
 #[test]
@@ -1761,6 +1782,7 @@ fn noop_handlers() -> OutcomeHandlers {
         on_publish_page: None,
         on_save_memory: None,
         on_run_gate: None,
+        on_set_branch: None,
     }
 }
 

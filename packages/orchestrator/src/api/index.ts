@@ -90,6 +90,7 @@ import { AttachmentLinkError, chatEchoText, registerAttachmentRoutes } from './a
 import { registerMemoryRoutes } from './memories.js';
 import { registerPageRoutes } from './pages.js';
 import { registerRunGateRoutes } from './run-gate.js';
+import { registerSessionBranchRoutes } from './session-branch.js';
 import { registerGithubWebhookRoutes } from './github-webhook.js';
 import type { Mailer } from '../mail/resend.js';
 
@@ -213,6 +214,8 @@ export const createApi = (({
   // ADR-0047: user-level agent memories (the daemon's save_memory, the account's list/delete).
   void app.register(registerMemoryRoutes, { db, auth, now });
   void app.register(registerRunGateRoutes, { db, auth });
+  // 10-contracts §Set branch: the daemon's side of an agent's set_branch.
+  void app.register(registerSessionBranchRoutes, { db, auth, boardBus });
   // R11: GitHub webhooks (signed deliveries wake conditions and watches) and the account's secret.
   void app.register(registerGithubWebhookRoutes, { db, auth, now });
   // The create-ticket form's repo suggestions.

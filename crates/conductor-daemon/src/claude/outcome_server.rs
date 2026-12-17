@@ -42,6 +42,11 @@
 //! handler's own budget) and returns their outcome. Refused after complete_state, and while another
 //! run_gate of the registration is running.
 //!
+//! 10-contracts §Set branch (Rust only): `set_branch({name})` is listed only when the registration
+//! has an `on_set_branch` handler (the daemon gives one to a working agent). The call waits for the
+//! daemon to rename the session's branch and the orchestrator to record it, and returns the outcome.
+//! Refused after complete_state, like run_gate; allowed while a question is pending.
+//!
 //! ADR-0023: a third tool, `permission`, is Claude's `--permission-prompt-tool`
 //! (`mcp__conductor__permission`). The call is HELD: the registration hands the request to the
 //! driver (`on_permission_request`, which the daemon sends as a durable `permission_request`) and
@@ -102,6 +107,8 @@ pub const PUBLISH_PAGE_TOOL: &str = "mcp__conductor__publish_page";
 pub const SAVE_MEMORY_TOOL: &str = "mcp__conductor__save_memory";
 /// R4: added to `--allowedTools` when the session gets `run_gate`.
 pub const RUN_GATE_TOOL: &str = "mcp__conductor__run_gate";
+/// 10-contracts §Set branch: added to `--allowedTools` when the session gets `set_branch`.
+pub const SET_BRANCH_TOOL: &str = "mcp__conductor__set_branch";
 
 /// The transition `complete_state` takes when it names none (old prompts, ADR-0011).
 pub const DEFAULT_TRANSITION: &str = "done";
@@ -263,6 +270,12 @@ pub const RUN_GATE_AFTER_COMPLETE: &str =
     "Not run: complete_state was already recorded for this state. End your turn now.";
 pub const RUN_GATE_ALREADY_RUNNING: &str =
     "Not run: a run_gate is already running for you. Wait for its result.";
+
+pub const SET_BRANCH_AFTER_COMPLETE: &str =
+    "Not renamed: complete_state was already recorded for this state. End your turn now.";
+const SET_BRANCH_DESCRIPTION: &str = "Rename this session's git branch to `name`, exactly as given (e.g. \"feature/login-fix\"). Use it only when the ticket or the human asks for a branch name; otherwise keep the branch conductor gave you. Conductor then pushes and opens the pull request from the new name. Allowed until conductor opens a pull request; refused for a name that already exists locally or on origin, or another session's branch. Your worktree must be on the session branch. Returns whether the rename worked.";
+/// The longest name `set_branch` takes (the shared `BRANCH_NAME_MAX`).
+pub const BRANCH_NAME_MAX: usize = 200;
 
 /// The run_gate tool description, naming the transitions that run checks.
 pub fn run_gate_description(checked: &[&str]) -> String {
@@ -606,6 +619,20 @@ pub type SaveMemoryHandler = Arc<
 pub struct RunGateRequest {
     pub transition: String,
 }
+/// 10-contracts §Set branch: what `set_branch` was called with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetBranchRequest {
+    pub name: String,
+}
+/// Renames the branch: Ok(text for the agent) or Err(why it wasn't renamed).
+pub type SetBranchHandler = Arc<
+    dyn Fn(
+            SetBranchRequest,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;
 /// Runs the checks: Ok(the outcome text for the agent, pass or fail) or Err(why nothing ran).
 pub type RunGateHandler = Arc<
     dyn Fn(
@@ -635,6 +662,8 @@ pub struct OutcomeHandlers {
     pub on_save_memory: Option<SaveMemoryHandler>,
     /// R4: runs a `run_gate`. None (or no transition with checks) → the tool isn't listed.
     pub on_run_gate: Option<RunGateHandler>,
+    /// 10-contracts §Set branch: renames the session branch. None → the tool isn't listed.
+    pub on_set_branch: Option<SetBranchHandler>,
 }
 
 /// `register` options.
@@ -1022,6 +1051,39 @@ impl Outcome {
         }
     }
 
+    async fn set_branch(&self, args: &Map<String, Value>) -> CallToolResult {
+        let name = match args.get("name") {
+            Some(Value::String(n)) if (1..=BRANCH_NAME_MAX).contains(&n.trim().len()) => {
+                n.trim().to_string()
+            }
+            _ => {
+                return invalid(format!(
+                    "name: expected a branch name (1..={BRANCH_NAME_MAX} characters)"
+                ));
+            }
+        };
+        let handler = {
+            let e = lock(&self.entry);
+            if e.completed {
+                return text(SET_BRANCH_AFTER_COMPLETE);
+            }
+            match e.handlers.on_set_branch.clone() {
+                Some(h) => h,
+                None => {
+                    return CallToolResult::error(vec![ContentBlock::text(
+                        "Not renamed: this step can't rename its branch.",
+                    )]);
+                }
+            }
+        };
+        match handler(SetBranchRequest { name }).await {
+            Ok(t) => text(t),
+            Err(why) => {
+                CallToolResult::error(vec![ContentBlock::text(format!("Not renamed: {why}"))])
+            }
+        }
+    }
+
     async fn permission(&self, args: &Map<String, Value>) -> CallToolResult {
         let tool = match args.get("tool_name") {
             Some(Value::String(t)) if !t.is_empty() => t.clone(),
@@ -1118,7 +1180,7 @@ impl ServerHandler for Outcome {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let (description, can_attach, can_publish, can_remember, gate) = {
+        let (description, can_attach, can_publish, can_remember, can_rename, gate) = {
             let e = lock(&self.entry);
             let checked = checked_transitions(e.transitions.as_deref());
             (
@@ -1126,6 +1188,7 @@ impl ServerHandler for Outcome {
                 e.handlers.on_attach_file.is_some(),
                 e.handlers.on_publish_page.is_some(),
                 e.handlers.on_save_memory.is_some(),
+                e.handlers.on_set_branch.is_some(),
                 (e.handlers.on_run_gate.is_some() && !checked.is_empty()).then(|| {
                     (
                         run_gate_description(&checked),
@@ -1264,6 +1327,22 @@ impl ServerHandler for Outcome {
                 .with_meta(always_load()),
             );
         }
+        if can_rename {
+            tools.push(
+                Tool::new(
+                    "set_branch",
+                    SET_BRANCH_DESCRIPTION,
+                    schema(json!({
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "minLength": 1, "maxLength": BRANCH_NAME_MAX, "description": "The branch name the ticket or the human asked for, exactly as given"},
+                        },
+                        "required": ["name"],
+                    })),
+                )
+                .with_meta(always_load()),
+            );
+        }
         if let Some((description, names)) = gate {
             tools.push(
                 Tool::new(
@@ -1300,6 +1379,7 @@ impl ServerHandler for Outcome {
             "publish_page" => self.publish_page(&args).await,
             "save_memory" => self.save_memory(&args).await,
             "run_gate" => self.run_gate(&args).await,
+            "set_branch" => self.set_branch(&args).await,
             other => {
                 return Err(ErrorData::invalid_params(
                     Cow::Owned(format!("Tool {other} not found")),
@@ -1721,6 +1801,7 @@ mod tests {
             on_publish_page: None,
             on_save_memory: None,
             on_run_gate: None,
+            on_set_branch: None,
         }
     }
 
@@ -2218,6 +2299,70 @@ mod tests {
             RUN_GATE_AFTER_COMPLETE
         );
         assert_eq!(*seen.lock().unwrap(), vec!["ship", "boom", "ship"]);
+        s.close().await;
+    }
+
+    #[tokio::test]
+    async fn set_branch_is_listed_with_a_handler_and_refused_after_complete_state() {
+        let s = server().await;
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let handler: SetBranchHandler = {
+            let seen = seen.clone();
+            Arc::new(move |req: SetBranchRequest| {
+                seen.lock().unwrap().push(req.name.clone());
+                Box::pin(async move {
+                    if req.name == "taken" {
+                        Err("taken already exists on origin".to_string())
+                    } else {
+                        Ok(format!("The branch is now {}.", req.name))
+                    }
+                })
+            })
+        };
+        let reg_with = |h: Option<SetBranchHandler>| {
+            let calls = Calls::default();
+            let mut hs = handlers(&calls, None);
+            hs.on_set_branch = h;
+            s.register(hs, OutcomeRegisterOptions::default())
+        };
+        let none = connect(reg_with(None).url()).await;
+        assert!(
+            !none
+                .list_tools()
+                .await
+                .iter()
+                .any(|t| t["name"] == "set_branch")
+        );
+        assert!(none.call("set_branch", json!({"name": "x"})).await.1);
+
+        let reg = reg_with(Some(handler));
+        let c = connect(reg.url()).await;
+        let tools = c.list_tools().await;
+        let tool = tools.iter().find(|t| t["name"] == "set_branch").unwrap();
+        assert_eq!(tool["_meta"], json!({"anthropic/alwaysLoad": true}));
+        assert_eq!(tool["inputSchema"]["required"], json!(["name"]));
+        // Invalid input is refused before the handler.
+        assert!(c.call("set_branch", json!({})).await.1);
+        assert!(c.call("set_branch", json!({"name": "  "})).await.1);
+        let long = "a".repeat(BRANCH_NAME_MAX + 1);
+        assert!(c.call("set_branch", json!({ "name": long })).await.1);
+        assert_eq!(
+            c.text("set_branch", json!({"name": " feature/x "})).await,
+            "The branch is now feature/x."
+        );
+        assert_eq!(
+            c.call("set_branch", json!({"name": "taken"})).await,
+            (
+                "Not renamed: taken already exists on origin".to_string(),
+                true
+            )
+        );
+        c.text("complete_state", json!({"result": {}})).await;
+        assert_eq!(
+            c.text("set_branch", json!({"name": "later"})).await,
+            SET_BRANCH_AFTER_COMPLETE
+        );
+        assert_eq!(*seen.lock().unwrap(), vec!["feature/x", "taken"]);
         s.close().await;
     }
 

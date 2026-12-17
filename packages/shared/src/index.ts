@@ -66,6 +66,7 @@ export * from './api/board-page.js';
 export * from './api/proposals.js';
 export * from './api/pages.js';
 export * from './api/memories.js';
+export * from './api/branch.js';
 export * from './api/run-gate.js';
 export * from './api/planned-files.js';
 export * from './api/plan-base.js';

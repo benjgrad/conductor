@@ -168,6 +168,8 @@ const DAEMON_POSTS: ReadonlySet<string> = new Set([
   // R4: the daemon's run_gate spec request and its outcome (JSON).
   API_PATHS.daemonSessionGate(':id'),
   API_PATHS.daemonSessionGateResult(':id'),
+  // 10-contracts §Set branch: the daemon recording its agent's branch rename (JSON).
+  API_PATHS.daemonSessionBranch(':id'),
   // R11: a GitHub webhook delivery, authenticated by the HMAC of its body (no cookie, no Origin).
   API_PATHS.githubWebhookDelivery(':id'),
 ]);

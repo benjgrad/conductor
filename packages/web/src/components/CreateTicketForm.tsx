@@ -75,7 +75,7 @@ export function CreateTicketForm({
   // The machines that may work on it (`machines`); none checked = any machine with the repo.
   const [machines, setMachines] = useState<MachineRow[]>([]);
   const [machineIds, setMachineIds] = useState<string[]>([]);
-  // ADR-0050: pin its agent to Claude or Codex; null = the machine's default.
+  // ADR-0051: pin its agent to Claude or Codex; null = the machine's default.
   const [agentRuntime, setAgentRuntime] = useState<AgentRuntime | null>(null);
   const anyCodex = machines.some((m) => m.agent_runtimes.includes('codex'));
   // ADR-0039: the ticket's own base; null = its kind's default.

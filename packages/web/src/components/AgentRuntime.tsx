@@ -1,4 +1,4 @@
-// ADR-0050: which agent CLI (Claude Code or Codex) a ticket's conversations run on. A ticket can
+// ADR-0051: which agent CLI (Claude Code or Codex) a ticket's conversations run on. A ticket can
 // be pinned to one; otherwise the machine's default decides (`auto` routes by usage). A pin
 // applies from the next fresh conversation: a resume keeps its conversation's runtime.
 import {

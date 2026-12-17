@@ -81,7 +81,7 @@ export interface MachineRow {
    */
   skip_permissions_default?: boolean;
   /**
-   * ADR-0050 (migration 1764900000000): the default agent runtime for new conversations
+   * ADR-0051 (migration 1765000000000): the default agent runtime for new conversations
    * (`auto` | `claude` | `codex`), and the per-runtime usage windows (AgentUsage[]) of the last
    * heartbeat that reported them, with when. Optional only so hand-built rows in tests may leave
    * them out (≡ auto / null).
@@ -242,7 +242,7 @@ export interface TicketRow {
    */
   skip_permissions?: boolean | null;
   /**
-   * ADR-0050 (migration 1764900000000): the agent runtime this ticket is pinned to; null = the
+   * ADR-0051 (migration 1765000000000): the agent runtime this ticket is pinned to; null = the
    * machine's default. Optional only so hand-built rows in tests may leave it out.
    */
   agent_runtime?: string | null;
@@ -292,7 +292,7 @@ export interface SessionRow {
   branch: string | null;
   claude_session_id: string | null;
   /**
-   * ADR-0050 (migration 1764900000000): the runtime of `claude_session_id`'s conversation (a Codex
+   * ADR-0051 (migration 1765000000000): the runtime of `claude_session_id`'s conversation (a Codex
    * thread id when `codex`); null = Claude or unknown. Optional for hand-built rows.
    */
   agent_runtime?: string | null;

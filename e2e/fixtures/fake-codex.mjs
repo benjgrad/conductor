@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Process-boundary fake `codex app-server` (ADR-0050), for the daemon's CodexDriver tests. Run as
+// Process-boundary fake `codex app-server` (ADR-0051), for the daemon's CodexDriver tests. Run as
 // `node fake-codex.mjs app-server`. Speaks the app-server's stdio JSON-RPC (no `jsonrpc` member)
 // as far as the driver uses it, and calls conductor's tools over real MCP (the
 // `config.mcp_servers.conductor.url` of thread/start), like fake-claude.mjs.

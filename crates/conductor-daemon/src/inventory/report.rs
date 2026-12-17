@@ -202,7 +202,7 @@ pub async fn scan_inventory_with(
     caps_opts.claude_bin = platform::spawn::env_get(env, "CONDUCTOR_CLAUDE_BIN")
         .unwrap_or("claude")
         .to_string();
-    // ADR-0050: Codex sessions run on macOS and Linux only.
+    // ADR-0051: Codex sessions run on macOS and Linux only.
     caps_opts.codex_bin = (!platform::Platform::current().is_windows()).then(|| {
         platform::spawn::env_get(env, crate::codex::CODEX_BIN_ENV)
             .unwrap_or("codex")

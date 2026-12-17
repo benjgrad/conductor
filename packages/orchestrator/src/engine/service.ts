@@ -759,7 +759,7 @@ export class EngineServiceImpl implements EngineService {
       // R4: a note instead of `run_gate` for a daemon without it.
       // ADR-0047: no `memory` tool for a daemon without save_memory (a note instead), then the
       // account's saved memories, for every agent session.
-      // ADR-0050: the agent runtime (Codex only for a daemon that has it).
+      // ADR-0051: the agent runtime (Codex only for a daemon that has it).
       const payload =
         cmd.kind === 'start_session'
           ? await withAgentRuntime(

@@ -1483,7 +1483,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         return ticketDetail(ticketId);
       }),
 
-    // ADR-0050: like the route, any column.
+    // ADR-0051: like the route, any column.
     setAgentRuntime: (ticketId, raw) =>
       reply((): TicketDetail => {
         const parsed = SetAgentRuntimeRequestSchema.safeParse(raw);

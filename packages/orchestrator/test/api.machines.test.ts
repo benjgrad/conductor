@@ -430,7 +430,7 @@ describe('list, detail, rename, revoke', () => {
     expect((await patch({ skip_permissions_default: true }, b)).status).toBe(404);
   });
 
-  it('ADR-0050: PATCH sets the agent default; runtimes follow the features; usage is shown', async () => {
+  it('ADR-0051: PATCH sets the agent default; runtimes follow the features; usage is shown', async () => {
     const id = await enrollFor(a);
     const patch = (body: unknown, who = a) =>
       api.send('PATCH', API_PATHS.machine(id), { ...as(who), body });

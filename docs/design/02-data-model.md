@@ -59,8 +59,8 @@ The exact DDL is `packages/orchestrator/migrations/1761100000000_initial-schema.
 | revoked_at | timestamptz null | `revokeMachine` (M2-T09): its credentials stop upgrading (401) and `register` is closed 4003 in both modes |
 | repo_allow | text[] null | repo rules ([ADR-0013](../adr/0013-machine-enrollment-inventory-routing.md) amendment 2026-10-30, migration 1762100000000): the repo patterns (`host/org/repo` or `host/org/*`, `RepoPatternSchema`) this machine may take; null = any. Edited from the Machines drawer (`PATCH /api/machines/:id`) |
 | repo_exclusive | text[] default '{}' | repo patterns only this machine takes: every other unrevoked machine of the account skips matching tickets, even while this one is offline. Ignored once revoked |
-| agent_runtime_default | text default 'auto' | [ADR-0050](../adr/0050-codex-agent-runtime.md) (migration `1764900000000_agent-runtime`): `auto` · `claude` · `codex` (CHECK), the runtime of this machine's new conversations unless the ticket is pinned; `auto` prefers Claude and picks Codex while a Claude window is at ≥ 90% or rejected. Set by `PATCH /api/machines/:id` |
-| agent_usage, agent_usage_at | jsonb null, timestamptz null | ADR-0050: the per-runtime usage windows (`AgentUsage[]`) of the last heartbeat that reported any, and when it arrived; read by routing (ignored after 6 h) and shown in the Machines drawer |
+| agent_runtime_default | text default 'auto' | [ADR-0051](../adr/0051-codex-agent-runtime.md) (migration `1765000000000_agent-runtime`): `auto` · `claude` · `codex` (CHECK), the runtime of this machine's new conversations unless the ticket is pinned; `auto` prefers Claude and picks Codex while a Claude window is at ≥ 90% or rejected. Set by `PATCH /api/machines/:id` |
+| agent_usage, agent_usage_at | jsonb null, timestamptz null | ADR-0051: the per-runtime usage windows (`AgentUsage[]`) of the last heartbeat that reported any, and when it arrived; read by routing (ignored after 6 h) and shown in the Machines drawer |
 | features | text[] default '{}' | [ADR-0033](../adr/0033-workflow-advisor.md) P2: the known `register.features` of the last register (`DAEMON_FEATURES`; e.g. `assistant_job`). Analyst jobs go only to a machine with `assistant_job`. Migration `1762500000000_session-insight` |
 | created_at, updated_at | timestamptz | |
 
@@ -110,7 +110,7 @@ M2-T09 (10-contracts §Machines protocol v2, Storage). One row per element of `c
 | machine_id | fk machine | cascades on machine delete |
 | account_id | uuid fk account | |
 | key | text | `capabilityKey` grammar |
-| kind | text | `CHECK` `cli` · `mcp` · `skill` · `agent` · `claude` · `codex` ([ADR-0050](../adr/0050-codex-agent-runtime.md)) |
+| kind | text | `CHECK` `cli` · `mcp` · `skill` · `agent` · `claude` · `codex` ([ADR-0051](../adr/0051-codex-agent-runtime.md)) |
 | name | text | (`claude` for the claude kind) |
 | version | text null | cli / claude |
 | detail | jsonb | display extras (e.g. `authed`, `repo`), default `{}`; never secrets |
@@ -149,7 +149,7 @@ The migration's down drops these four tables and the new `machine` / `machine_re
 | kind | enum `ticket_kind` null | `work` · `personal` ([ADR-0011](../adr/0011-transition-rules.md)): filters transitions (`kinds`). NULL for tickets created before M1b, matching both kinds ([U-062](../tracking/UNKNOWNS.md)); new tickets must set it (create form until triage, M4). Added by migration `1761500000000_ticket-kind` (M1b-T04; existing rows keep NULL, the down migration drops the column and the type). `POST /api/tickets` returns it in `TicketDto.kind` and every card carries it (`BoardCard.kind`) |
 | session_allow | text[] | default `{}`. M2-T29c ([ADR-0023](../adr/0023-permission-prompts-through-conductor.md) §2): the exact allow rules "Allow always" recorded for this ticket's sessions, each once, until the machine override exists (M2-T28c). Not yet passed to `start_session` (that needs daemon changes); the live process gets the rule through the decision itself |
 | skip_permissions | bool null | [ADR-0039](../adr/0039-skip-permissions-per-ticket-and-machine.md) (migration `1764000000000`): "skip permissions" for this ticket's working agents: true = on, false = off, null = the machine's `skip_permissions_default`. Set by `PUT /api/tickets/:id/skip-permissions` in any column |
-| agent_runtime | text null | [ADR-0050](../adr/0050-codex-agent-runtime.md) (migration `1764900000000_agent-runtime`): `claude` · `codex` (CHECK), the runtime this ticket's fresh conversations are pinned to (a usage limit then never moves it); null = the machine's `agent_runtime_default`. Set at creation or by `PUT /api/tickets/:id/agent-runtime` |
+| agent_runtime | text null | [ADR-0051](../adr/0051-codex-agent-runtime.md) (migration `1765000000000_agent-runtime`): `claude` · `codex` (CHECK), the runtime this ticket's fresh conversations are pinned to (a usage limit then never moves it); null = the machine's `agent_runtime_default`. Set at creation or by `PUT /api/tickets/:id/agent-runtime` |
 | account_id | uuid fk account | M2-T03 (see Tenancy above) |
 | schedule_id | uuid fk ticket_schedule null | [ADR-0032](../adr/0032-recurring-tickets.md): the schedule whose run created the ticket; `ON DELETE SET NULL` (deleting a schedule keeps its tickets). NULL = not from a schedule. Migration `1762400000000_ticket-schedules` |
 | scheduled_for | timestamptz null | ADR-0032: the run time it was created for (a manual run: now, to the second). `(schedule_id, scheduled_for)` is unique where `schedule_id IS NOT NULL` (`ticket_schedule_run_key`): a run's idempotency key, so a retried or concurrent sweep never inserts a second ticket |
@@ -199,7 +199,7 @@ The migration's down drops these four tables and the new `machine` / `machine_re
 | state_entered_at | timestamptz | when the current state was entered |
 | state_deadline | timestamptz null | when the current state's `timeout` fires; read by the timeout sweep (M1-T04) |
 | watch_deadline | timestamptz null | [ADR-0037](../adr/0037-workflow-primitives-for-self-healing-process.md) P1 (`1763800000000_session-watch-deadline`, T6): when the current human / event state's `watch` checks next; read by the same sweep (`watch.fired`), set to now by a merge or push on the repo (the nudge). Partial index where not null. The watch's checklist lives in `context.__watch` |
-| agent_runtime | text null | [ADR-0050](../adr/0050-codex-agent-runtime.md): the runtime of `claude_session_id`'s conversation (`codex`: it is a Codex thread id), written by the gateway from session_event `claude_session_id.runtime`; null = Claude or not reported. Routing reads `context.__agent_conversations` (id → runtime) and `context.__agent_runtime_avoid` (`{runtime, until}`, set by a usage-limit switch) instead |
+| agent_runtime | text null | [ADR-0051](../adr/0051-codex-agent-runtime.md): the runtime of `claude_session_id`'s conversation (`codex`: it is a Codex thread id), written by the gateway from session_event `claude_session_id.runtime`; null = Claude or not reported. Routing reads `context.__agent_conversations` (id → runtime) and `context.__agent_runtime_avoid` (`{runtime, until}`, set by a usage-limit switch) instead |
 | waiting_for_build_slot | bool | card badge, **not** a status ([10](10-contracts.md)); set from session_event `build_slot` |
 | account_id | uuid fk account | M2-T03 (see Tenancy above) |
 | created_at, updated_at | | |

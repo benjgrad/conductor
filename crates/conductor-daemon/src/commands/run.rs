@@ -166,7 +166,7 @@ pub async fn claude_code_version(bin: &str, log: &(dyn Fn(&str) + Send + Sync)) 
     }
 }
 
-/// ADR-0050: `<codex> --version` → its version; None when Codex is missing, or on Windows
+/// ADR-0051: `<codex> --version` → its version; None when Codex is missing, or on Windows
 /// (Codex sessions are macOS / Linux only).
 pub async fn codex_version(bin: &str) -> Option<String> {
     if crate::platform::Platform::current().is_windows() {
@@ -244,7 +244,7 @@ pub async fn run_daemon(env: &Env, mut deps: RunDeps) -> i32 {
         permission_prompts: Some(prompts.supported),
         ..CliDriverOptions::new(outcome_server.clone())
     });
-    // ADR-0050: with Codex installed, sessions routed to it run `codex app-server`.
+    // ADR-0051: with Codex installed, sessions routed to it run `codex app-server`.
     let codex_driver: Option<Arc<dyn crate::claude::driver::ClaudeDriver>> = match &codex {
         Some(v) => {
             log(&format!(

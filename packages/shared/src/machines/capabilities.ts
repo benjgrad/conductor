@@ -41,7 +41,7 @@ export const CapabilitySchema = z.discriminatedUnion('kind', [
   /** The `claude` CLI (also `machine.claude_code_version`). */
   z.object({ kind: z.literal('claude'), version: z.string() }),
   /**
-   * The `codex` CLI (OpenAI Codex), a second agent runtime (ADR-0050). Reported only by a daemon
+   * The `codex` CLI (OpenAI Codex), a second agent runtime (ADR-0051). Reported only by a daemon
    * that can run Codex sessions (`codex app-server`, macOS / Linux), key `codex`.
    */
   z.object({ kind: z.literal('codex'), version: z.string() }),

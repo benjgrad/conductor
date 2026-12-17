@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { IsoDateTimeSchema } from '../domain.js';
 
-// ADR-0050: agent runtimes. A conversation runs on Claude Code (`claude`) or OpenAI Codex
+// ADR-0051: agent runtimes. A conversation runs on Claude Code (`claude`) or OpenAI Codex
 // (`codex app-server`). The routing below is the one place that picks between them; the
 // orchestrator calls it for every start_session (orchestrator/src/engine/agent-runtime.ts).
 
@@ -140,7 +140,7 @@ export type AgentRuntimeReason =
   | 'auto_usage';
 
 /**
- * ADR-0050 §Routing: the runtime of one start_session. A resume always keeps its conversation's
+ * ADR-0051 §Routing: the runtime of one start_session. A resume always keeps its conversation's
  * runtime. A fresh conversation: away from a runtime that just hit its limit (the avoid marker,
  * when another runtime is available), else the ticket's pin, else the machine's default, else
  * (`auto`) Claude, unless a Claude window is at or above AGENT_USAGE_SWITCH_PERCENT or rejected

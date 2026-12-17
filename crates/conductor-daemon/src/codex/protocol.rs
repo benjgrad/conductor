@@ -1,4 +1,4 @@
-//! ADR-0050: the `codex app-server` protocol, as far as the daemon uses it (tested against
+//! ADR-0051: the `codex app-server` protocol, as far as the daemon uses it (tested against
 //! codex-cli 0.178.0). Newline-delimited JSON-RPC 2.0 *without* the `jsonrpc` member: requests
 //! `{id, method, params}`, responses `{id, result}` / `{id, error: {code, message}}`,
 //! notifications `{method, params}`. Both sides send requests: the server asks for approvals.

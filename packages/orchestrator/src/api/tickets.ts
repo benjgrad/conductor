@@ -110,7 +110,7 @@ async function toDetail(
     // ADR-0039: the ticket's own setting, and the default of the machine its session runs on.
     skip_permissions: ticket.skip_permissions ?? null,
     machine_skip_permissions_default: await machineSkipDefault(q, session),
-    // ADR-0050.
+    // ADR-0051.
     agent_runtime: runtimeOrNull(ticket.agent_runtime),
     session_agent_runtime:
       session?.claude_session_id == null
@@ -119,7 +119,7 @@ async function toDetail(
   };
 }
 
-/** ADR-0050: a stored runtime, null when absent or unknown. */
+/** ADR-0051: a stored runtime, null when absent or unknown. */
 function runtimeOrNull(v: string | null | undefined): AgentRuntime | null {
   const r = AgentRuntimeSchema.safeParse(v);
   return r.success ? r.data : null;
@@ -547,7 +547,7 @@ export interface NewTicket {
   scheduled_for?: Date | null;
   /** 06 §Backlog: where it starts; absent ≡ `ready` (Queued). */
   status?: 'ready' | 'backlog';
-  /** ADR-0050: the runtime its agent conversations are pinned to; absent ≡ null (the machine's). */
+  /** ADR-0051: the runtime its agent conversations are pinned to; absent ≡ null (the machine's). */
   agent_runtime?: AgentRuntime | null;
 }
 

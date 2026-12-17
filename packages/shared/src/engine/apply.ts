@@ -1173,7 +1173,7 @@ function exitHow(e: Extract<EngineEvent, { type: 'agent.exited' }>): string {
   return `${how}: ${clipped}`;
 }
 
-// ---------------------------------------------------------------- usage limits (ADR-0050)
+// ---------------------------------------------------------------- usage limits (ADR-0051)
 
 /** `retry_counters` key of the usage-limit switches in one visit of `state`. */
 function rateLimitCounterKey(state: string, visit: number): string {
@@ -1217,7 +1217,7 @@ function rememberConversation(st: Step, id: string, runtime: AgentRuntime | unde
 }
 
 /**
- * ADR-0050 §Reassign: the worker's turn failed on `runtime`'s usage limit (the process is parked).
+ * ADR-0051 §Reassign: the worker's turn failed on `runtime`'s usage limit (the process is parked).
  * With an alternative runtime, fewer than RATE_LIMIT_SWITCHES_MAX switches in this visit and the
  * worker's own conversation (not a QA or triage one): end the process, forget the conversation and
  * start the state again as a fresh conversation (the full prompt plus a hand-off section), with the
@@ -2308,7 +2308,7 @@ function handleStep(
       );
       return null;
     case 'agent.rate_limited':
-      // ADR-0050: a reviewer is never moved to another runtime; a human decides.
+      // ADR-0051: a reviewer is never moved to another runtime; a human decides.
       if (r.phase !== 'review') return 'unexpected_event';
       if (!AGENT_ACTIVE.has(s.status)) return 'wrong_status';
       reviewNoVerdict(st, spec, r, rateLimitedWhy(e.runtime, e.resets_at), false);
@@ -4564,7 +4564,7 @@ function startSession(
     answer: string | null;
     verbatim?: boolean;
     feedback?: ReviewFeedback | null;
-    /** ADR-0050: a usage-limit restart's hand-off section (fresh conversations only). */
+    /** ADR-0051: a usage-limit restart's hand-off section (fresh conversations only). */
     handoff?: string | null;
   },
 ): Extract<Effect, { type: 'start_session' }> {

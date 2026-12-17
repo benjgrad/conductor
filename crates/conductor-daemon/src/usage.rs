@@ -1,4 +1,4 @@
-//! ADR-0050: the agent runtimes' subscription usage on this machine, as their sessions last
+//! ADR-0051: the agent runtimes' subscription usage on this machine, as their sessions last
 //! reported it ([`DriverEvent::RateLimit`](crate::claude::driver::DriverEvent::RateLimit)). The
 //! heartbeat carries it (`agent_usage`) and a usage-limit `rate_limited` event lists the runtimes
 //! that could take over (`alternatives`).

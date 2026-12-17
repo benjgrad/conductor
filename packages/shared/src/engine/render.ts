@@ -57,7 +57,7 @@ export interface RenderPromptInput {
    */
   transitions?: readonly AgentTransitionOption[] | null;
   /**
-   * ADR-0050: a usage-limit restart on another runtime: what the earlier agent was and that its
+   * ADR-0051: a usage-limit restart on another runtime: what the earlier agent was and that its
    * work may already be in the worktree ("## Hand-off").
    */
   handoff?: string | null;

@@ -1,4 +1,4 @@
-//! ADR-0050: OpenAI Codex as a second agent runtime. `codex app-server` runs behind the same
+//! ADR-0051: OpenAI Codex as a second agent runtime. `codex app-server` runs behind the same
 //! driver contract as Claude Code (`claude::driver`), so the daemon core treats both alike.
 //!
 //! - `protocol`: the app-server's JSON-RPC messages ↔ values and driver events (pure).
@@ -6,7 +6,7 @@
 //! - `pricing`: the USD estimate of the tokens Codex reports.
 //! - `driver`: the [`driver::CodexDriver`] process wrapper.
 //!
-//! Codex runs on macOS and Linux only (the Windows daemon never advertises it; TD in ADR-0050).
+//! Codex runs on macOS and Linux only (the Windows daemon never advertises it; TD in ADR-0051).
 
 use std::path::{Path, PathBuf};
 

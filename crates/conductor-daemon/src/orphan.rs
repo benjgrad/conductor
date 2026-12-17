@@ -130,7 +130,7 @@ pub fn check_ours_for(
     }
 }
 
-/// ADR-0050: is `info` the `codex app-server` process the daemon recorded? Codex has no argv the
+/// ADR-0051: is `info` the `codex app-server` process the daemon recorded? Codex has no argv the
 /// daemon can mark (its `-c` rejects unknown keys), so a process is ours only if its start time
 /// equals the recorded one, its argv is the configured Codex binary (or `node <…>/codex`, npm's
 /// launcher) and the next token is `app-server`. With the recorded pid that is the same proof as

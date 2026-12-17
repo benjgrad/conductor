@@ -1,4 +1,4 @@
-//! ADR-0050: the Codex [`ClaudeDriver`]: one long-lived `codex app-server` child per session,
+//! ADR-0051: the Codex [`ClaudeDriver`]: one long-lived `codex app-server` child per session,
 //! spoken to over stdio JSON-RPC (`codex::protocol`), with conductor's outcome tools on the same
 //! daemon-hosted MCP server Claude uses (`claude::outcome_server`, passed in `thread/start`'s
 //! `config.mcp_servers.conductor.url`).
@@ -6,7 +6,7 @@
 //! The driver contract maps as follows:
 //! - start: `initialize` → `initialized` → `thread/start` (or `thread/resume` with the stored
 //!   thread id) → `turn/start` with the prompt. The thread id is the session's conversation id:
-//!   it is reported as `claude_session_id` (ADR-0050 keeps the name) and resumed later.
+//!   it is reported as `claude_session_id` (ADR-0051 keeps the name) and resumed later.
 //! - `turn/completed` → `turn_end` (`success`, or an error subtype); a turn stopped by the usage
 //!   limit first reports a rejected `rate_limit`.
 //! - send_input / send_message: `turn/steer` while a turn runs, else a new `turn/start`.

@@ -193,13 +193,13 @@ pub struct DaemonOptions {
     /// Test seam: the delay from the first `registered` to the first cleanup pass (default
     /// [`CLEANUP_FIRST_DELAY_MS`]).
     pub cleanup_first_delay_ms: Option<u64>,
-    /// ADR-0050: the Codex driver, when Codex is installed (macOS / Linux). None: this daemon
+    /// ADR-0051: the Codex driver, when Codex is installed (macOS / Linux). None: this daemon
     /// runs Claude only and doesn't advertise DAEMON_FEATURE_CODEX.
     pub codex_driver: Option<Arc<dyn ClaudeDriver>>,
-    /// ADR-0050: the Codex executable (the orphan sweep's Codex rule). Default
+    /// ADR-0051: the Codex executable (the orphan sweep's Codex rule). Default
     /// $CONDUCTOR_CODEX_BIN, else `codex`.
     pub codex_bin: Option<String>,
-    /// ADR-0050: is Codex thread `id` resumable here? Default: its rollout file is in
+    /// ADR-0051: is Codex thread `id` resumable here? Default: its rollout file is in
     /// `$CODEX_HOME/sessions` (`codex::has_thread`).
     pub codex_has_thread: Option<HasConversation>,
 }
@@ -266,11 +266,11 @@ struct AgentProc {
     command_id: Uuid,
     fencing_token: i64,
     claude_session_id: String,
-    /// ADR-0050: the runtime it runs on.
+    /// ADR-0051: the runtime it runs on.
     runtime: AgentRuntime,
     /// ADR-0009: a requirements reviewer (its conversation is not the session's).
     review: bool,
-    /// ADR-0050: the runtime refused a request in the current turn (`Some(resets_at)`). A turn
+    /// ADR-0051: the runtime refused a request in the current turn (`Some(resets_at)`). A turn
     /// that then ends in an error is a usage-limit stop (`rate_limited`).
     limit_hit: Option<Option<String>>,
     session: Arc<dyn DriverSession>,
@@ -458,11 +458,11 @@ struct Core {
     store: Arc<Mutex<DaemonStore>>,
     workspace: Arc<Workspace>,
     driver: Arc<dyn ClaudeDriver>,
-    /// ADR-0050: the Codex driver (None: Codex not installed).
+    /// ADR-0051: the Codex driver (None: Codex not installed).
     codex_driver: Option<Arc<dyn ClaudeDriver>>,
     codex_bin: String,
     codex_has_thread: HasConversation,
-    /// ADR-0050: the runtimes' usage, from their sessions (heartbeat `agent_usage`).
+    /// ADR-0051: the runtimes' usage, from their sessions (heartbeat `agent_usage`).
     usage: UsageTracker,
     create_runner: RunnerFactory,
     sysinfo: SysInfo,
@@ -651,7 +651,7 @@ pub fn append_tail(prev: &str, chunk: &str) -> String {
     js_tail_utf16(&kept, STDERR_TAIL_CHARS).to_string()
 }
 
-/// ADR-0050: the runtime a start_session runs on (absent = Claude).
+/// ADR-0051: the runtime a start_session runs on (absent = Claude).
 fn runtime_of(p: &StartSessionPayload) -> AgentRuntime {
     match p.agent_runtime.map(|r| r.to_string()).as_deref() {
         Some("codex") => AgentRuntime::Codex,
@@ -875,7 +875,7 @@ impl Core {
                 DAEMON_FEATURE_MEMORY,
             ],
         });
-        // ADR-0050: Codex is installed, so it runs `agent_runtime: codex` sessions.
+        // ADR-0051: Codex is installed, so it runs `agent_runtime: codex` sessions.
         if self.codex_driver.is_some()
             && let Some(f) = payload["features"].as_array_mut()
         {
@@ -1224,7 +1224,7 @@ impl Core {
             disk["last_cleanup"] = r.clone();
         }
         payload["disk"] = disk;
-        // ADR-0050: what the runtimes last reported about their usage.
+        // ADR-0051: what the runtimes last reported about their usage.
         if let Some(u) = self.usage.heartbeat_json() {
             payload["agent_usage"] = u;
         }
@@ -1877,7 +1877,7 @@ impl Core {
         let append =
             build_append_system_prompt(self.workspace.read_claude_md(&worktree).as_deref());
         let resume = p.resume_claude_session_id.is_some();
-        // ADR-0050: the runtime the orchestrator routed this conversation to.
+        // ADR-0051: the runtime the orchestrator routed this conversation to.
         let runtime = runtime_of(p);
         let driver = match runtime {
             AgentRuntime::Claude => self.driver.clone(),
@@ -2078,7 +2078,7 @@ impl Core {
                     rec.pid = Some(pid);
                     rec.claude_session_id = Some(claude_session_id.clone());
                     rec.started_at = Some(info.started_at_ms);
-                    // ADR-0050: the sweep's Codex rule (no session id in its argv).
+                    // ADR-0051: the sweep's Codex rule (no session id in its argv).
                     rec.runtime =
                         (runtime == AgentRuntime::Codex).then(|| runtime.as_str().to_string());
                 }
@@ -2176,7 +2176,7 @@ impl Core {
         let token = a.fencing_token;
         match ev {
             DriverEvent::ClaudeSessionId { id } => {
-                // ADR-0050: a Codex thread id is the server's, not the one pre-assigned at spawn:
+                // ADR-0051: a Codex thread id is the server's, not the one pre-assigned at spawn:
                 // keep it (spend, the store's resume id) when it differs.
                 let runtime = a.runtime;
                 if *id != a.claude_session_id {
@@ -2364,7 +2364,7 @@ impl Core {
                 let Some(a) = st.agents.get_mut(&aid) else {
                     return;
                 };
-                // ADR-0050: the turn failed on the usage limit: park and say so; the engine
+                // ADR-0051: the turn failed on the usage limit: park and say so; the engine
                 // restarts the state on another runtime or asks a human.
                 let limit = a.limit_hit.take();
                 let is_error = matches!(ev, DriverEvent::TurnEnd { is_error: true, .. });
@@ -3613,7 +3613,7 @@ impl Core {
             move || -> Result<(), &'static str> {
                 let info = proc_info(pid);
                 let facts = info.as_ref().map(ProcFacts::from);
-                // ADR-0050: a `codex app-server`: pid, start time and argv (no id in its argv).
+                // ADR-0051: a `codex app-server`: pid, start time and argv (no id in its argv).
                 if agent.runtime.as_deref() == Some("codex") {
                     return check_ours_codex_for(
                         facts.as_ref(),

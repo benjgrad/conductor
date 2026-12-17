@@ -108,7 +108,7 @@ export const DAEMON_FEATURE_TRIAGE = 'triage';
  */
 export const DAEMON_FEATURE_MEMORY = 'memory';
 /**
- * ADR-0050: the daemon can run an agent conversation on OpenAI Codex (`codex app-server`) when
+ * ADR-0051: the daemon can run an agent conversation on OpenAI Codex (`codex app-server`) when
  * `start_session.agent_runtime` is `codex`, and reports `heartbeat.agent_usage`. Advertised only
  * when `codex` is installed (macOS / Linux). A machine without it never gets the field.
  */
@@ -277,7 +277,7 @@ export const HeartbeatPayloadSchema = z.object({
     })
     .optional(),
   /**
-   * ADR-0050: the subscription usage windows each agent runtime last reported on this machine
+   * ADR-0051: the subscription usage windows each agent runtime last reported on this machine
    * (from its sessions). Absent = none observed yet, or an older daemon.
    */
   agent_usage: z.array(AgentUsageSchema).max(AGENT_RUNTIMES.length).optional(),
@@ -459,7 +459,7 @@ export const SessionEventPayloadSchema = z.discriminatedUnion('kind', [
     }),
   }),
   /**
-   * The conversation id (a Claude session id, or a Codex thread id: ADR-0050). `runtime`: the
+   * The conversation id (a Claude session id, or a Codex thread id: ADR-0051). `runtime`: the
    * runtime it belongs to; absent = `claude` (an older daemon).
    */
   z.object({
@@ -508,7 +508,7 @@ export const SessionEventPayloadSchema = z.discriminatedUnion('kind', [
     data: z.object({ last_output: z.string().max(NO_OUTCOME_OUTPUT_CHARS) }),
   }),
   /**
-   * ADR-0050: the agent's turn failed because its runtime's subscription usage limit was reached.
+   * ADR-0051: the agent's turn failed because its runtime's subscription usage limit was reached.
    * The process stays alive and idle (parked, like after ask_user). `alternatives`: the runtimes
    * this machine could run the state on instead (installed and not known to be limited), best
    * first. → EngineEvent `agent.rate_limited`.
@@ -996,7 +996,7 @@ export const StartSessionPayloadSchema = z.object({
    */
   worktree_setup: z.string().max(2_000).nullable().optional(),
   /**
-   * ADR-0050: the runtime this agent conversation runs on. Absent = `claude`. Set (to `codex`) only
+   * ADR-0051: the runtime this agent conversation runs on. Absent = `claude`. Set (to `codex`) only
    * for a daemon with DAEMON_FEATURE_CODEX; a resume carries the runtime of the conversation it
    * resumes (`resume_claude_session_id` is then a Codex thread id).
    */

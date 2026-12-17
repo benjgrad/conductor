@@ -8,7 +8,7 @@ pub mod actions;
 pub mod attachments;
 pub mod claude;
 pub mod cleanup;
-/// ADR-0050: added after MR-T02's list (no TS counterpart).
+/// ADR-0051: added after MR-T02's list (no TS counterpart).
 pub mod codex;
 pub mod commands;
 pub mod config;
@@ -26,7 +26,7 @@ pub mod system_prompt;
 #[doc(hidden)]
 pub mod test_support;
 pub mod update;
-/// ADR-0050: added after MR-T02's list (no TS counterpart).
+/// ADR-0051: added after MR-T02's list (no TS counterpart).
 pub mod usage;
 pub mod workspace;
 pub mod ws_client;

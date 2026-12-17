@@ -1,4 +1,4 @@
-//! ADR-0050 §Spend: Codex reports tokens, not dollars, so a session's spend is estimated from a
+//! ADR-0051 §Spend: Codex reports tokens, not dollars, so a session's spend is estimated from a
 //! price table (USD per million tokens, OpenAI's API list prices). On a ChatGPT subscription the
 //! estimate is what the same work would cost on the API: it keeps the workflow's `max_budget_usd`
 //! and the board's spend meaningful. An unknown model is priced at the most expensive entry

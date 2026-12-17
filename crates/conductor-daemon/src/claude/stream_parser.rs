@@ -153,7 +153,7 @@ pub(crate) fn unix_iso(v: Option<&Value>) -> Option<String> {
     ))
 }
 
-/// ADR-0050: a `rate_limit_event` → [`DriverEvent::RateLimit`]. `rate_limit_info.status` says
+/// ADR-0051: a `rate_limit_event` → [`DriverEvent::RateLimit`]. `rate_limit_info.status` says
 /// whether requests are refused (`rejected`); `rateLimitType` names the window, `utilization`
 /// (0-1, may exceed 1) its use, `resetsAt` (unix seconds) its reset.
 fn rate_limit_event(m: &Obj) -> Option<DriverEvent> {
@@ -191,7 +191,7 @@ fn rate_limit_event(m: &Obj) -> Option<DriverEvent> {
     })
 }
 
-/// ADR-0050: a failed result whose text says the usage limit was reached (older CLIs print
+/// ADR-0051: a failed result whose text says the usage limit was reached (older CLIs print
 /// `Claude AI usage limit reached|<unix seconds>` instead of a rejected rate_limit_event).
 fn usage_limit_result(m: &Obj) -> Option<DriverEvent> {
     if m.get("is_error") != Some(&Value::Bool(true)) {
@@ -303,7 +303,7 @@ pub fn parse_stream_line(line: &str) -> Vec<ParsedLine> {
             out
         }
 
-        // ADR-0050: the subscription's usage (kept as debug output too).
+        // ADR-0051: the subscription's usage (kept as debug output too).
         Some("rate_limit_event") => {
             let mut out = vec![debug(line)];
             if let Some(e) = rate_limit_event(&m) {

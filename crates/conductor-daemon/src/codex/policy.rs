@@ -1,4 +1,4 @@
-//! ADR-0050 §Permissions: how a state's tool policy (the same `resolve_tool_policy` rules a Claude
+//! ADR-0051 §Permissions: how a state's tool policy (the same `resolve_tool_policy` rules a Claude
 //! session gets as `--allowedTools` / `--disallowedTools`) decides a Codex approval request, and
 //! which sandbox and approval policy each kind of session runs with.
 //!

@@ -375,7 +375,7 @@ function SkipPermissionsDefault({
 }
 
 /**
- * ADR-0050: the machine's default agent runtime for new conversations (a ticket's pin wins), and
+ * ADR-0051: the machine's default agent runtime for new conversations (a ticket's pin wins), and
  * the usage windows its agents last reported. `auto` prefers Claude and moves new conversations
  * to Codex while a Claude window is at 90% or more.
  */

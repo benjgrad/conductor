@@ -11,7 +11,7 @@ import { rateLimitHandoff, rateLimitedQuestion } from './apply.js';
 import { Harness, referenceWorkflow } from './apply.testkit.js';
 import type { Effect, EngineEvent } from './types.js';
 
-// ADR-0050 §Reassign: `agent.rate_limited` — a turn failed on a usage limit.
+// ADR-0051 §Reassign: `agent.rate_limited` — a turn failed on a usage limit.
 
 const m1 = referenceWorkflow('m1_basic');
 const reviewed = referenceWorkflow('m1_reviewed');

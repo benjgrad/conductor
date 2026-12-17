@@ -15,7 +15,7 @@ import {
 import { z } from 'zod';
 import type { Queryable } from '../contracts.js';
 
-// ADR-0050 §Routing: which agent runtime a start_session runs on. Every start re-reads the
+// ADR-0051 §Routing: which agent runtime a start_session runs on. Every start re-reads the
 // ticket's pin, the machine's default, features and usage, and the session's avoid marker, then
 // asks the shared pure `chooseAgentRuntime`. Only a daemon with DAEMON_FEATURE_CODEX ever gets
 // `agent_runtime` (always `codex`: absent ≡ claude, which every daemon runs).

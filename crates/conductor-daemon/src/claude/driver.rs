@@ -40,7 +40,7 @@ pub use conductor_protocol::tool_policy::ToolPolicy;
 /// `start_session.permission_mode` takes).
 pub const SKIP_PERMISSION_MODE: &str = "bypassPermissions";
 
-/// ADR-0050: the agent CLI a session runs on (`start_session.agent_runtime`, absent = Claude).
+/// ADR-0051: the agent CLI a session runs on (`start_session.agent_runtime`, absent = Claude).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AgentRuntime {
     #[default]
@@ -61,7 +61,7 @@ impl AgentRuntime {
     pub const ALL: [AgentRuntime; 2] = [AgentRuntime::Claude, AgentRuntime::Codex];
 }
 
-/// ADR-0050: a usage window's state (`AgentUsageWindow.status`).
+/// ADR-0051: a usage window's state (`AgentUsageWindow.status`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsageStatus {
     Allowed,
@@ -81,7 +81,7 @@ impl UsageStatus {
     }
 }
 
-/// ADR-0050: one subscription rate-limit window as the agent CLI reported it.
+/// ADR-0051: one subscription rate-limit window as the agent CLI reported it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageWindow {
     /// `five_hour`, `seven_day`, `<n>m`, … (free text).
@@ -96,7 +96,7 @@ pub struct UsageWindow {
 /// `DriverStartOptions`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DriverStartOptions {
-    /// ADR-0050: the runtime the daemon picked the driver for (informational for a driver).
+    /// ADR-0051: the runtime the daemon picked the driver for (informational for a driver).
     pub runtime: AgentRuntime,
     /// The session worktree.
     pub cwd: PathBuf,
@@ -287,7 +287,7 @@ pub enum DriverEvent {
     BackgroundTasks {
         running: u32,
     },
-    /// ADR-0050: the CLI reported its subscription usage. `windows` update the machine's usage
+    /// ADR-0051: the CLI reported its subscription usage. `windows` update the machine's usage
     /// (merged by name; empty = no update). `rejected`: requests are refused now (the turn that is
     /// running, or the next, fails on the limit), until `resets_at` when known.
     RateLimit {

@@ -238,7 +238,7 @@ export const registerPermissionRoutes: FastifyPluginAsync<PermissionRoutesOption
   });
 
   /**
-   * ADR-0050: pin the ticket's agent conversations to a runtime (or null = the machine's default),
+   * ADR-0051: pin the ticket's agent conversations to a runtime (or null = the machine's default),
    * in any column, at any time. It applies from the next fresh conversation; a resume keeps its
    * conversation's runtime.
    */

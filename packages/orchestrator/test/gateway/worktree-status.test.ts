@@ -145,7 +145,7 @@ describe('worktree_status_request', () => {
     expect((await machine()).disk_low).toBe(true);
   });
 
-  it('ADR-0050: stores heartbeat.agent_usage on the machine; an empty or absent one keeps it', async () => {
+  it('ADR-0051: stores heartbeat.agent_usage on the machine; an empty or absent one keeps it', async () => {
     const d = await daemon();
     const machine = async () =>
       (await db.pool.query<MachineRow>('SELECT * FROM machine WHERE id = $1', [d.machineId]))

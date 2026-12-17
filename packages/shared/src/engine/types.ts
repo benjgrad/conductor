@@ -427,7 +427,7 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('agent.claude_session_id'),
     claude_session_id: z.string(),
-    /** ADR-0050: the runtime the conversation belongs to. Absent ≡ `claude`. */
+    /** ADR-0051: the runtime the conversation belongs to. Absent ≡ `claude`. */
     runtime: AgentRuntimeSchema.optional(),
   }),
   /**
@@ -468,7 +468,7 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
    */
   z.object({ type: z.literal('agent.no_outcome'), last_output: z.string() }),
   /**
-   * D `rate_limited` (ADR-0050): the turn failed on `runtime`'s subscription usage limit; the
+   * D `rate_limited` (ADR-0051): the turn failed on `runtime`'s subscription usage limit; the
    * process is parked. With an alternative runtime (and fewer than RATE_LIMIT_SWITCHES_MAX
    * switches in this visit) the state restarts there as a fresh conversation; otherwise the
    * ticket goes to needs_input saying when the limit resets.
@@ -774,7 +774,7 @@ export type EngineEventType = EngineEvent['type'];
 export const CONVERSATION_RESET_REASONS = [
   'not_on_machine',
   'user_requested',
-  // ADR-0050: the runtime hit its usage limit and the state restarted on another runtime.
+  // ADR-0051: the runtime hit its usage limit and the state restarted on another runtime.
   'rate_limited',
 ] as const;
 export const ConversationResetReasonSchema = z.enum(CONVERSATION_RESET_REASONS);

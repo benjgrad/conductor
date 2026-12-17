@@ -1,4 +1,4 @@
-# ADR-0050 · Codex as a second agent runtime, routed by usage
+# ADR-0051 · Codex as a second agent runtime, routed by usage
 
 - **Status**: proposed (ticket "codex support", 2026-12-15)
 - **Date**: 2026-12-15

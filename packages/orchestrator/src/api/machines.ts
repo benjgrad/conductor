@@ -145,13 +145,13 @@ function lastCleanup(v: unknown): CleanupReport | null {
   return r.success ? r.data : null;
 }
 
-/** ADR-0050: the stored default, `auto` when absent or unknown. */
+/** ADR-0051: the stored default, `auto` when absent or unknown. */
 function agentRuntimeDefault(v: string | undefined): AgentRuntimeDefault {
   const r = AgentRuntimeDefaultSchema.safeParse(v);
   return r.success ? r.data : 'auto';
 }
 
-/** ADR-0050: the stored `agent_usage` jsonb, null when absent or not a valid AgentUsage[]. */
+/** ADR-0051: the stored `agent_usage` jsonb, null when absent or not a valid AgentUsage[]. */
 function agentUsage(v: unknown): AgentUsage[] | null {
   if (v == null) return null;
   const r = z.array(AgentUsageSchema).max(AGENT_RUNTIMES.length).safeParse(v);
@@ -201,7 +201,7 @@ function toMachineRow(
     // ADR-0039.
     skip_permissions_default: m.skip_permissions_default ?? false,
     skip_permissions_supported: m.features.includes(DAEMON_FEATURE_PERMISSION_MODE),
-    // ADR-0050.
+    // ADR-0051.
     agent_runtime_default: agentRuntimeDefault(m.agent_runtime_default),
     agent_runtimes: m.features.includes(DAEMON_FEATURE_CODEX) ? ['claude', 'codex'] : ['claude'],
     agent_usage: agentUsage(m.agent_usage),

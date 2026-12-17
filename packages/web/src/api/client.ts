@@ -163,7 +163,7 @@ export interface ApiClient {
    */
   setSkipPermissions(ticketId: string, req: SetSkipPermissionsRequest): Promise<TicketDetail>;
   /**
-   * PUT /api/tickets/:id/agent-runtime (ADR-0050): pin the ticket's agent conversations to Claude
+   * PUT /api/tickets/:id/agent-runtime (ADR-0051): pin the ticket's agent conversations to Claude
    * or Codex, or null = the machine's default. 404.
    */
   setAgentRuntime(ticketId: string, req: SetAgentRuntimeRequest): Promise<TicketDetail>;

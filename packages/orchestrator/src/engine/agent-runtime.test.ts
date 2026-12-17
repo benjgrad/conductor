@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { Queryable } from '../contracts.js';
 import { routeStart, withAgentRuntime, type AgentRuntimeRow } from './agent-runtime.js';
 
-// ADR-0050 §Routing: the wrapper's glue around the shared `chooseAgentRuntime`.
+// ADR-0051 §Routing: the wrapper's glue around the shared `chooseAgentRuntime`.
 
 const NOW = new Date('2026-12-15T12:00:00.000Z');
 const THREAD = '019b2c3d-4e5f-7a8b-9c0d-1e2f3a4b5c6d';

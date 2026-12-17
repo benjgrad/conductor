@@ -1604,7 +1604,7 @@ export const TicketDetailSchema = TicketDtoSchema.extend({
    */
   machine_skip_permissions_default: z.boolean().nullable().optional(),
   /**
-   * ADR-0050: the runtime the ticket is pinned to (null = the machine's default), and the runtime
+   * ADR-0051: the runtime the ticket is pinned to (null = the machine's default), and the runtime
    * the latest session's current conversation runs on (null = none yet). Absent ≡ null.
    */
   agent_runtime: AgentRuntimeSchema.nullable().optional(),
@@ -1622,7 +1622,7 @@ export const SetSkipPermissionsRequestSchema = z.object({
 export type SetSkipPermissionsRequest = z.infer<typeof SetSkipPermissionsRequestSchema>;
 
 /**
- * ADR-0050: PUT /api/tickets/:id/agent-runtime → TicketDetail. Pins the ticket's agent
+ * ADR-0051: PUT /api/tickets/:id/agent-runtime → TicketDetail. Pins the ticket's agent
  * conversations to `claude` or `codex`, or `null` = the machine's default. Applies from the next
  * fresh conversation; a resume keeps its conversation's runtime.
  */
@@ -2038,7 +2038,7 @@ export const CreateTicketRequestSchema = z.object({
    */
   backlog: z.boolean().default(false),
   /**
-   * ADR-0050: pin the ticket's agent conversations to a runtime (`claude` | `codex`); null or
+   * ADR-0051: pin the ticket's agent conversations to a runtime (`claude` | `codex`); null or
    * absent = the machine's default.
    */
   agent_runtime: AgentRuntimeSchema.nullable().default(null),

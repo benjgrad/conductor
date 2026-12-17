@@ -35,7 +35,7 @@ pub struct ScanCapabilitiesOptions {
     pub claude_user_config: PathBuf,
     /// The `claude` binary (CONDUCTOR_CLAUDE_BIN, else `claude`).
     pub claude_bin: String,
-    /// ADR-0050: the `codex` binary to probe (CONDUCTOR_CODEX_BIN, else `codex`); None = don't
+    /// ADR-0051: the `codex` binary to probe (CONDUCTOR_CODEX_BIN, else `codex`); None = don't
     /// (Windows, where conductor doesn't run Codex sessions).
     pub codex_bin: Option<String>,
     /// The scanned repos: each one with a remote contributes its `.claude/skills|agents`.
@@ -196,7 +196,7 @@ async fn scan_claude(
     }
 }
 
-/// ADR-0050: a `codex` capability when `<bin> --version` answers with a version.
+/// ADR-0051: a `codex` capability when `<bin> --version` answers with a version.
 async fn scan_codex(
     bin: Option<&str>,
     env: &[(String, String)],

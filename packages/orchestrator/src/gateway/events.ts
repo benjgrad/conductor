@@ -20,7 +20,7 @@ export function engineEventForSessionEvent(p: SessionEventPayload): EngineEvent 
         ...(p.data.runtime !== undefined ? { runtime: p.data.runtime } : {}),
       };
     case 'rate_limited':
-      // ADR-0050 §Reassign. The gateway empties `alternatives` for a pinned ticket first.
+      // ADR-0051 §Reassign. The gateway empties `alternatives` for a pinned ticket first.
       return {
         type: 'agent.rate_limited',
         runtime: p.data.runtime,

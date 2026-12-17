@@ -28,6 +28,7 @@ A machine runs `claude` under a subscription login, which has usage limits over 
    - The sixth pause in a row (past `USAGE_LIMIT_MAX_AUTO_RESUMES` = 5) gets `resume_at: null`: it stays paused until a human resumes it.
 5. **Resume.**
    - Each sweep tick finds paused sessions whose `context.__paused.resume_at` has passed and applies `pause.elapsed {resume_at}`.
+   - It resumes them most urgent first, in the claim's queue order ([06 §Queue order](../design/06-human-input.md#queue-order)): the ticket's hand-set `queue_position`, then priority (P0 first), then the earliest `resume_at` (`duePauses`). When one window resets for many tickets, the urgent ones are requeued first, and a batch cut at `SWEEP_BATCH` leaves the least urgent for the next tick.
    - apply resumes as `operator.resume` does (requeued, pinned to the machine the session was paused on, which holds the worktree and the transcript). It only does so while the mark is a usage-limit pause with that same `resume_at`; anything else is `stale_timer`, and the sweep then clears the mark's `resume_at`.
    - The resumed agent's pending answer is `USAGE_LIMIT_RESUME_TEXT`.
    - A note goes to the Messages thread.

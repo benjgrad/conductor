@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { InMemoryBoardBus, InMemoryOutputBus } from '../../src/contracts.js';
 import type { SessionRow } from '../../src/db/types.js';
 import { createEngineService } from '../../src/engine/index.js';
-import { USAGE_LIMIT_RESUMED_NOTE } from '../../src/engine/sweep.js';
+import { duePauses, USAGE_LIMIT_RESUMED_NOTE } from '../../src/engine/sweep.js';
 import { useTestDatabase } from '../db.js';
 import { MACHINE, seedSession } from './fixtures.js';
 
@@ -130,5 +130,36 @@ describe('the sweep resumes a usage-limit pause (ADR-0050)', () => {
     t = resumeAt.getTime();
     await make().sweepOnce();
     expect((await session(id)).status).toBe('queued');
+  });
+
+  it('resumes the most urgent tickets first: queue position, then priority, then resume_at', async () => {
+    const setTicket = (id: string, priority: number, queuePosition: number | null) =>
+      db.pool.query(
+        'UPDATE ticket SET priority = $2, queue_position = $3 WHERE id = (SELECT ticket_id FROM session WHERE id = $1)',
+        [id, priority, queuePosition],
+      );
+    const p3 = await limited();
+    const p0 = await limited();
+    const p1Early = await limited();
+    const p1Late = await limited();
+    const ranked = await limited();
+    await setTicket(p3.id, 3, null);
+    await setTicket(p0.id, 0, null);
+    await setTicket(p1Early.id, 1, null);
+    await setTicket(p1Late.id, 1, null);
+    await setTicket(ranked.id, 4, 1); // a hand-set rank beats priority, as in the claim
+    await db.pool.query(
+      "UPDATE session SET context = jsonb_set(context, '{__paused,resume_at}', to_jsonb($2::text)) WHERE id = $1",
+      [p1Late.id, new Date(p1Late.resumeAt.getTime() + 1000).toISOString()],
+    );
+
+    t = p1Late.resumeAt.getTime() + 1000;
+    const mine = new Set([p3.id, p0.id, p1Early.id, p1Late.id, ranked.id]);
+    const order = (await duePauses(db.pool, now(), 1000))
+      .map((r) => r.id)
+      .filter((id) => mine.has(id));
+    expect(order).toEqual([ranked.id, p0.id, p1Early.id, p1Late.id, p3.id]);
+    // A batch cut short leaves the least urgent for the next tick.
+    expect((await duePauses(db.pool, now(), 1)).map((r) => r.id)).toEqual([ranked.id]);
   });
 });

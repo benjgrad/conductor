@@ -45,19 +45,36 @@ export const USAGE_LIMIT_RESUMED_NOTE =
   'Conductor resumed this ticket: the Claude usage limit window has reset.';
 
 /**
- * ADR-0050: each usage-limit pause whose `resume_at` has passed. apply ignores a stale one
+ * ADR-0050: the paused sessions whose usage-limit `resume_at` has passed, in the claim's queue
+ * order (06 §Queue order): the ticket's hand-set `queue_position` first, then priority (P0, the
+ * most urgent, first), then the earliest `resume_at`. When a window resets for many tickets at
+ * once, the urgent ones are requeued first, and a batch cut by `limit` leaves the least urgent for
+ * the next tick.
+ */
+export async function duePauses(
+  db: Db,
+  now: Date,
+  limit: number,
+): Promise<{ id: string; resume_at: string }[]> {
+  const due = await db.query<{ id: string; resume_at: string }>(
+    "SELECT s.id, s.context->'__paused'->>'resume_at' AS resume_at " +
+      'FROM session s JOIN ticket t ON t.id = s.ticket_id ' +
+      "WHERE s.status = 'paused' AND jsonb_typeof(s.context->'__paused'->'resume_at') = 'string' " +
+      "AND (s.context->'__paused'->>'resume_at')::timestamptz <= $1 " +
+      'ORDER BY t.queue_position ASC NULLS LAST, t.priority ASC, ' +
+      "(s.context->'__paused'->>'resume_at')::timestamptz, t.created_at, s.id LIMIT $2",
+    [now, limit],
+  );
+  return due.rows;
+}
+
+/**
+ * ADR-0050: each usage-limit pause whose `resume_at` has passed, most urgent first (`duePauses`). apply ignores a stale one
  * (`stale_timer`: a human paused it again, or the mark changed); its `resume_at` is then cleared,
  * so it is not fired again.
  */
 async function sweepPauses(deps: SweepDeps, stats: SweepStats): Promise<void> {
-  const due = await deps.db.query<{ id: string; resume_at: string }>(
-    "SELECT id, context->'__paused'->>'resume_at' AS resume_at FROM session " +
-      "WHERE status = 'paused' AND jsonb_typeof(context->'__paused'->'resume_at') = 'string' " +
-      "AND (context->'__paused'->>'resume_at')::timestamptz <= $1 " +
-      "ORDER BY (context->'__paused'->>'resume_at')::timestamptz LIMIT $2",
-    [deps.now(), SWEEP_BATCH],
-  );
-  for (const row of due.rows) {
+  for (const row of await duePauses(deps.db, deps.now(), SWEEP_BATCH)) {
     stats.fired++;
     try {
       const res = await deps.engine.applyEvent(row.id, {

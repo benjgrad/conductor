@@ -163,7 +163,7 @@ afterAll(async () => {
 });
 
 describe('POST daemon session branch', () => {
-  it("moves session.branch from `from` to `to` and answers the new name", async () => {
+  it('moves session.branch from `from` to `to` and answers the new name', async () => {
     const { sid, branch } = await session((await createTicket()).id);
     const res = await setBranch(sid, { from: branch, to: 'feature/login-fix' });
     expect(res.status, res.text).toBe(200);
@@ -220,7 +220,7 @@ describe('POST daemon session branch', () => {
     expect(await branchOf(sid)).toBe(branch);
   });
 
-  it("409 branch_shared for a branch an earlier session of the ticket ran on (a reopen)", async () => {
+  it('409 branch_shared for a branch an earlier session of the ticket ran on (a reopen)', async () => {
     const t = await createTicket();
     const earlier = await session(t.id, { status: 'done' });
     const { sid } = await session(t.id, { branch: earlier.branch });

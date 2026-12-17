@@ -7,6 +7,7 @@ import {
   parseDaemonAuthHeader,
   repoChecksKey,
   type BoardSseEvent,
+  type ApiErrorCode,
   type SetBranchResponse,
 } from '@conductor/shared';
 import type { FastifyPluginAsync } from 'fastify';
@@ -44,7 +45,7 @@ interface BranchSession {
 
 export type SetBranchResult =
   | { ok: true; branch: string; events: BoardSseEvent[] }
-  | { ok: false; status: 404 | 409; code: string; message: string };
+  | { ok: false; status: 404 | 409; code: ApiErrorCode; message: string };
 
 /**
  * The compare-and-set itself, in one transaction (exported for tests). `machineId` null = any
@@ -71,7 +72,7 @@ export async function setSessionBranch(
         message: `session ${p.sessionId} not found`,
       };
     }
-    const conflict = (code: string, message: string): SetBranchResult => ({
+    const conflict = (code: ApiErrorCode, message: string): SetBranchResult => ({
       ok: false,
       status: 409,
       code,

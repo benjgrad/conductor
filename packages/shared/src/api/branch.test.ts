@@ -3,7 +3,8 @@ import { BRANCH_NAME_MAX, SetBranchRequestSchema } from './branch.js';
 import { API_PATHS } from './rest.js';
 
 describe('SetBranchRequestSchema', () => {
-  const ok = (to: string) => SetBranchRequestSchema.safeParse({ from: 'conductor/x-1', to }).success;
+  const ok = (to: string) =>
+    SetBranchRequestSchema.safeParse({ from: 'conductor/x-1', to }).success;
 
   it('accepts a safe branch name', () => {
     expect(ok('feature/foo-bar')).toBe(true);

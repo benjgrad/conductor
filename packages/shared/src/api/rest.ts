@@ -1493,6 +1493,12 @@ export const ApiErrorSchema = z.object({
       'gone',
       /** ADR-0047: the account already has MEMORIES_PER_ACCOUNT_MAX memories (409). */
       'memory_limit',
+      /** 10-contracts §Set branch: `from` is no longer the session's branch (409). */
+      'branch_changed',
+      /** 10-contracts §Set branch: an earlier session of the ticket ran on the branch (409). */
+      'branch_shared',
+      /** 10-contracts §Set branch: another live session on the repo is on the new name (409). */
+      'branch_taken',
     ]),
     message: z.string(),
     /** Validation details (zod issues / validator rule failures). */

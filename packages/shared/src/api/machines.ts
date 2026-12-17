@@ -5,6 +5,12 @@ import {
   MachineRepoModeSchema,
   UuidSchema,
 } from '../domain.js';
+import {
+  AgentRuntimeDefaultSchema,
+  AgentRuntimeSchema,
+  AgentUsageSchema,
+  AGENT_RUNTIMES,
+} from '../agents/runtime.js';
 import { RepoRuleListSchema } from '../machines/repo-rules.js';
 import { MachineUpdateAlertDtoSchema } from '../machines/update.js';
 import { CleanupReportSchema } from '../protocol/ws.js';
@@ -109,6 +115,15 @@ export const MachineRowSchema = MachineDtoSchema.extend({
    * takes effect there. Absent from older servers ≡ false.
    */
   skip_permissions_supported: z.boolean().default(false),
+  /**
+   * ADR-0050: the machine's default agent runtime for new conversations (`auto` routes by usage;
+   * a ticket's pin wins), the runtimes its daemon can run (`claude` always, `codex` with
+   * DAEMON_FEATURE_CODEX), and the per-runtime usage windows of its last heartbeat (null = none
+   * reported). Absent from older servers ≡ auto / ['claude'] / null.
+   */
+  agent_runtime_default: AgentRuntimeDefaultSchema.default('auto'),
+  agent_runtimes: z.array(AgentRuntimeSchema).max(AGENT_RUNTIMES.length).default(['claude']),
+  agent_usage: z.array(AgentUsageSchema).max(AGENT_RUNTIMES.length).nullable().default(null),
 });
 export type MachineRow = z.infer<typeof MachineRowSchema>;
 export const MachineListResponseSchema = z.array(MachineRowSchema);
@@ -180,6 +195,8 @@ export const MachineDetailSchema = MachineRowSchema.extend({
     skill: z.array(MachineCapabilityDtoSchema),
     agent: z.array(MachineCapabilityDtoSchema),
     claude: z.array(MachineCapabilityDtoSchema),
+    /** ADR-0050: the Codex CLI. Absent from older servers ≡ []. */
+    codex: z.array(MachineCapabilityDtoSchema).default([]),
   }),
   alerts: z.array(MachineAlertDtoSchema),
   live_sessions: z.array(
@@ -202,14 +219,17 @@ export const UpdateMachineRequestSchema = z
     repo_exclusive: RepoRuleListSchema.optional(),
     /** ADR-0039: the machine's default for "skip permissions". */
     skip_permissions_default: z.boolean().optional(),
+    /** ADR-0050: the machine's default agent runtime for new conversations. */
+    agent_runtime_default: AgentRuntimeDefaultSchema.optional(),
   })
   .refine(
     (r) =>
       r.name !== undefined ||
       r.repo_allow !== undefined ||
       r.repo_exclusive !== undefined ||
-      r.skip_permissions_default !== undefined,
-    'expected name, repo_allow, repo_exclusive or skip_permissions_default',
+      r.skip_permissions_default !== undefined ||
+      r.agent_runtime_default !== undefined,
+    'expected name, repo_allow, repo_exclusive, skip_permissions_default or agent_runtime_default',
   );
 export type UpdateMachineRequest = z.input<typeof UpdateMachineRequestSchema>;
 

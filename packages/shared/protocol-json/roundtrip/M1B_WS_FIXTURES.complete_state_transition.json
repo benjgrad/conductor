@@ -1,6 +1,6 @@
 {
   "fencing_token": 1,
-  "msg_id": "00000000-0000-4000-8000-000000000022",
+  "msg_id": "00000000-0000-4000-8000-000000000023",
   "payload": {
     "data": {
       "reason": "The endpoint is implemented and tested.",

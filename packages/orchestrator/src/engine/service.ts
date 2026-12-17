@@ -61,6 +61,7 @@ import { repinParked } from './repin.js';
 import { storeProposedChecks } from './check-proposals.js';
 import { withMessageAttachments, withStartAttachments } from './attachments.js';
 import { withSkipPermissions } from './skip-permissions.js';
+import { withAgentRuntime } from './agent-runtime.js';
 import { withMemoryFeature, withUserMemories } from './memories.js';
 import { withPagesFeature } from './pages.js';
 import { withRunGateFeature } from './run-gate.js';
@@ -758,39 +759,47 @@ export class EngineServiceImpl implements EngineService {
       // R4: a note instead of `run_gate` for a daemon without it.
       // ADR-0047: no `memory` tool for a daemon without save_memory (a note instead), then the
       // account's saved memories, for every agent session.
+      // ADR-0050: the agent runtime (Codex only for a daemon that has it).
       const payload =
         cmd.kind === 'start_session'
-          ? await withUserMemories(
+          ? await withAgentRuntime(
               tx,
-              await withMemoryFeature(
+              await withUserMemories(
                 tx,
-                await withSkipPermissions(
+                await withMemoryFeature(
                   tx,
-                  await withRunGateFeature(
+                  await withSkipPermissions(
                     tx,
-                    await withPagesFeature(
+                    await withRunGateFeature(
                       tx,
-                      // ADR-0043: `review` for a triage on a daemon without the `triage` alias.
-                      await withTriageFeature(
+                      await withPagesFeature(
                         tx,
-                        await withStartAttachments(
+                        // ADR-0043: `review` for a triage on a daemon without the `triage` alias.
+                        await withTriageFeature(
                           tx,
-                          cmd.payload as JsonObject,
-                          ticket.id,
+                          await withStartAttachments(
+                            tx,
+                            cmd.payload as JsonObject,
+                            ticket.id,
+                            cmd.target,
+                          ),
                           cmd.target,
                         ),
                         cmd.target,
                       ),
                       cmd.target,
                     ),
+                    ticket.id,
                     cmd.target,
                   ),
-                  ticket.id,
                   cmd.target,
                 ),
-                cmd.target,
+                ticket.account_id,
               ),
-              ticket.account_id,
+              ticket.id,
+              cmd.target,
+              s1.context,
+              now,
             )
           : // 06 §Attachments (chat): the files the human sent with the message or answer.
             (cmd.kind === 'send_message' || cmd.kind === 'send_input') &&

@@ -1,7 +1,13 @@
 import {
   API_PATHS,
   CleanupReportSchema,
+  AGENT_RUNTIMES,
+  AgentRuntimeDefaultSchema,
+  AgentUsageSchema,
+  DAEMON_FEATURE_CODEX,
   DAEMON_FEATURE_PERMISSION_MODE,
+  type AgentRuntimeDefault,
+  type AgentUsage,
   EnrollRequestSchema,
   MACHINE_CANNOT_TAKE_MAX,
   MACHINE_UPDATE_ALERTS_MAX,
@@ -20,7 +26,7 @@ import {
   type OkResponse,
 } from '@conductor/shared';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { rateLimitRouteConfig } from '../auth/throttle.js';
 import type { Queryable } from '../contracts.js';
 import { withTransaction } from '../db/index.js';
@@ -139,6 +145,19 @@ function lastCleanup(v: unknown): CleanupReport | null {
   return r.success ? r.data : null;
 }
 
+/** ADR-0050: the stored default, `auto` when absent or unknown. */
+function agentRuntimeDefault(v: string | undefined): AgentRuntimeDefault {
+  const r = AgentRuntimeDefaultSchema.safeParse(v);
+  return r.success ? r.data : 'auto';
+}
+
+/** ADR-0050: the stored `agent_usage` jsonb, null when absent or not a valid AgentUsage[]. */
+function agentUsage(v: unknown): AgentUsage[] | null {
+  if (v == null) return null;
+  const r = z.array(AgentUsageSchema).max(AGENT_RUNTIMES.length).safeParse(v);
+  return r.success ? r.data : null;
+}
+
 /**
  * `installUrl`: the origin the upgrade commands use; null (callers without a request, e.g. the MCP
  * tools) leaves them null.
@@ -182,6 +201,10 @@ function toMachineRow(
     // ADR-0039.
     skip_permissions_default: m.skip_permissions_default ?? false,
     skip_permissions_supported: m.features.includes(DAEMON_FEATURE_PERMISSION_MODE),
+    // ADR-0050.
+    agent_runtime_default: agentRuntimeDefault(m.agent_runtime_default),
+    agent_runtimes: m.features.includes(DAEMON_FEATURE_CODEX) ? ['claude', 'codex'] : ['claude'],
+    agent_usage: agentUsage(m.agent_usage),
   };
 }
 
@@ -317,6 +340,7 @@ async function loadMachineDetail(
     skill: [],
     agent: [],
     claude: [],
+    codex: [],
   };
   for (const c of caps.rows) capabilities[c.kind].push(toCapabilityDto(c));
   return {
@@ -368,6 +392,7 @@ export async function updateMachine(
               repo_allow = CASE WHEN $5 THEN $6::text[] ELSE repo_allow END,
               repo_exclusive = CASE WHEN $7 THEN $8::text[] ELSE repo_exclusive END,
               skip_permissions_default = COALESCE($9::boolean, skip_permissions_default),
+              agent_runtime_default = COALESCE($10::text, agent_runtime_default),
               updated_at = now()
         WHERE id = $1 AND account_id = $2`,
       [
@@ -380,6 +405,7 @@ export async function updateMachine(
         body.repo_exclusive !== undefined,
         body.repo_exclusive ?? [],
         body.skip_permissions_default ?? null,
+        body.agent_runtime_default ?? null,
       ],
     );
     return { updated: res.rowCount !== 0 };

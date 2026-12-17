@@ -80,6 +80,15 @@ export interface MachineRow {
    * own setting wins). Optional only so hand-built rows in tests may leave it out (≡ false).
    */
   skip_permissions_default?: boolean;
+  /**
+   * ADR-0050 (migration 1764900000000): the default agent runtime for new conversations
+   * (`auto` | `claude` | `codex`), and the per-runtime usage windows (AgentUsage[]) of the last
+   * heartbeat that reported them, with when. Optional only so hand-built rows in tests may leave
+   * them out (≡ auto / null).
+   */
+  agent_runtime_default?: string;
+  agent_usage?: unknown;
+  agent_usage_at?: Date | null;
   /** `register.daemon_version`, written on every register (M2-T09). */
   daemon_version: string | null;
   /** `register.protocol_version` (absent = 1, an M1 daemon); null = never registered. */
@@ -233,6 +242,11 @@ export interface TicketRow {
    */
   skip_permissions?: boolean | null;
   /**
+   * ADR-0050 (migration 1764900000000): the agent runtime this ticket is pinned to; null = the
+   * machine's default. Optional only so hand-built rows in tests may leave it out.
+   */
+  agent_runtime?: string | null;
+  /**
    * UX-13a: uuid, FK agent: the teammate the claim assigned (migration 1762000000000). Never
    * cleared; null = not assigned yet (queued, or a ticket from before UX-13a).
    */
@@ -277,6 +291,11 @@ export interface SessionRow {
   worktree_path: string | null;
   branch: string | null;
   claude_session_id: string | null;
+  /**
+   * ADR-0050 (migration 1764900000000): the runtime of `claude_session_id`'s conversation (a Codex
+   * thread id when `codex`); null = Claude or unknown. Optional for hand-built rows.
+   */
+  agent_runtime?: string | null;
   /** uuid: command_id of the current start_session (written by the EngineService wrapper). */
   agent_command_id: string | null;
   /** A live Claude process exists for agent_command_id (SessionSnapshot.agent_process_live). */

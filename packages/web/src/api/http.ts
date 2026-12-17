@@ -46,6 +46,7 @@ import {
   SessionDetailSchema,
   TranscriptResponseSchema,
   TicketDetailSchema,
+  type SetAgentRuntimeRequest,
   type SetSkipPermissionsRequest,
   QueueOrderResponseSchema,
   TicketDtoSchema,
@@ -364,6 +365,14 @@ export function createHttpApi(opts: HttpApiOptions = {}): ApiClient {
         TicketDetailSchema,
         'PUT',
         API_PATHS.ticketSkipPermissions(encodeURIComponent(ticketId)),
+        req,
+      ),
+
+    setAgentRuntime: (ticketId: string, req: SetAgentRuntimeRequest) =>
+      request(
+        TicketDetailSchema,
+        'PUT',
+        API_PATHS.ticketAgentRuntime(encodeURIComponent(ticketId)),
         req,
       ),
 

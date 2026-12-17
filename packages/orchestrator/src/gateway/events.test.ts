@@ -21,6 +21,7 @@ describe('engineEventForSessionEvent', () => {
     heartbeat: null,
     no_outcome: 'agent.no_outcome',
     action_result: 'action.completed',
+    rate_limited: 'agent.rate_limited',
   };
 
   it.each(SESSION_EVENT_KINDS)('%s', (kind) => {

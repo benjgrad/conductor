@@ -144,4 +144,49 @@ describe('worktree_status_request', () => {
     await d.settle();
     expect((await machine()).disk_low).toBe(true);
   });
+
+  it('ADR-0050: stores heartbeat.agent_usage on the machine; an empty or absent one keeps it', async () => {
+    const d = await daemon();
+    const machine = async () =>
+      (await db.pool.query<MachineRow>('SELECT * FROM machine WHERE id = $1', [d.machineId]))
+        .rows[0]!;
+    const usage = [
+      {
+        runtime: 'claude',
+        windows: [
+          {
+            window: 'five_hour',
+            used_percent: 91,
+            status: 'warning',
+            resets_at: '2026-12-15T15:00:00.000Z',
+          },
+        ],
+        observed_at: '2026-12-15T12:00:00.000Z',
+      },
+    ];
+    const beat = (agent_usage?: unknown[]) =>
+      d.sendRaw({
+        type: 'heartbeat',
+        msg_id: randomUUID(),
+        seq: null,
+        session_id: null,
+        fencing_token: null,
+        payload: {
+          cpu_free: 6.5,
+          mem_free_mb: 12000,
+          disk_free_mb: 40000,
+          sessions: [],
+          ...(agent_usage !== undefined ? { agent_usage } : {}),
+        },
+      });
+    beat(usage);
+    await d.settle();
+    const m = await machine();
+    expect(m.agent_usage).toEqual(usage);
+    expect(m.agent_usage_at).toBeInstanceOf(Date);
+    beat([]);
+    beat();
+    await d.settle();
+    expect((await machine()).agent_usage).toEqual(usage);
+  });
 });

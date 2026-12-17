@@ -1,5 +1,6 @@
 import type {
   AdminUserRow,
+  SetAgentRuntimeRequest,
   SetSkipPermissionsRequest,
   AttachmentDto,
   ApproveProposalRequest,
@@ -161,6 +162,11 @@ export interface ApiClient {
    * any column. Turning it on also allows the session's pending permission prompts. 404.
    */
   setSkipPermissions(ticketId: string, req: SetSkipPermissionsRequest): Promise<TicketDetail>;
+  /**
+   * PUT /api/tickets/:id/agent-runtime (ADR-0050): pin the ticket's agent conversations to Claude
+   * or Codex, or null = the machine's default. 404.
+   */
+  setAgentRuntime(ticketId: string, req: SetAgentRuntimeRequest): Promise<TicketDetail>;
   /**
    * PUT /api/queue/order (06 §Queue order): these queued tickets first, in this order; the rest
    * keep their order after them. 404 when none of them is queued any more.

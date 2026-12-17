@@ -14,7 +14,19 @@ export function engineEventForSessionEvent(p: SessionEventPayload): EngineEvent 
         port_range: { base: p.data.port_range.base, count: p.data.port_range.count },
       };
     case 'claude_session_id':
-      return { type: 'agent.claude_session_id', claude_session_id: p.data.id };
+      return {
+        type: 'agent.claude_session_id',
+        claude_session_id: p.data.id,
+        ...(p.data.runtime !== undefined ? { runtime: p.data.runtime } : {}),
+      };
+    case 'rate_limited':
+      // ADR-0050 §Reassign. The gateway empties `alternatives` for a pinned ticket first.
+      return {
+        type: 'agent.rate_limited',
+        runtime: p.data.runtime,
+        resets_at: p.data.resets_at,
+        alternatives: p.data.alternatives,
+      };
     case 'complete_state':
       // ADR-0011: the transition the agent named and its reason; absent (old daemons, old
       // workflows) stays absent, which apply reads as null (`done`).

@@ -798,6 +798,13 @@ class Gateway implements DaemonGateway {
           ],
         );
       }
+      // ADR-0050: the per-runtime usage windows (a newer daemon, once an agent reported them).
+      if (m.rowCount !== 0 && p.agent_usage !== undefined && p.agent_usage.length > 0) {
+        await tx.query(
+          `UPDATE machine SET agent_usage = $2, agent_usage_at = now() WHERE id = $1`,
+          [machineId, JSON.stringify(p.agent_usage)],
+        );
+      }
       if (m.rowCount === 0 || ids.length === 0) return { stale: [], held: [], machine };
       // Lease renewal: only sessions this machine holds under their current token (04 §Leases).
       const renewed = await tx.query<{ id: string; fencing_token: string }>(
@@ -1122,7 +1129,19 @@ class Gateway implements DaemonGateway {
         return { kind: 'done', events, superseded: null };
       }
 
-      const res = await this.engine.applyEvent(sessionId, event, { tx, fencingToken: token });
+      // ADR-0050 §Reassign: a ticket pinned to a runtime is never moved off it.
+      const applied =
+        event.type === 'agent.rate_limited' && (await ticketPinned(tx, sessionId))
+          ? { ...event, alternatives: [] }
+          : event;
+      const res = await this.engine.applyEvent(sessionId, applied, { tx, fencingToken: token });
+      if (res.status === 'applied' && event.type === 'agent.claude_session_id') {
+        // ADR-0050: which runtime the session's current conversation runs on (the board shows it).
+        await tx.query(
+          `UPDATE session SET agent_runtime = $2 WHERE id = $1 AND claude_session_id = $3`,
+          [sessionId, event.runtime ?? 'claude', event.claude_session_id],
+        );
+      }
       if (res.status === 'rejected') {
         // A rejection still commits the last_seq advance: the event was processed.
         if (res.reason === 'stale_fencing_token') return { kind: 'stale' };
@@ -1366,4 +1385,13 @@ export const DECISION_REFUSED_LINE =
 /** Answer an upgrade with a bodiless HTTP status and close it (no socket is accepted). */
 function refuse(socket: Duplex, status: number, text: string): void {
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+/** ADR-0050: whether the session's ticket is pinned to an agent runtime. */
+async function ticketPinned(tx: Queryable, sessionId: string): Promise<boolean> {
+  const r = await tx.query<{ pin: string | null }>(
+    'SELECT t.agent_runtime AS pin FROM session s JOIN ticket t ON t.id = s.ticket_id WHERE s.id = $1',
+    [sessionId],
+  );
+  return (r.rows[0]?.pin ?? null) !== null;
 }

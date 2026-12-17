@@ -1451,6 +1451,28 @@ export function mockMachines(now: Date): MachineDetail[] {
       },
       skip_permissions_default: false,
       skip_permissions_supported: true,
+      agent_runtime_default: 'auto',
+      agent_runtimes: ['claude', 'codex'],
+      agent_usage: [
+        {
+          runtime: 'claude',
+          windows: [
+            {
+              window: 'five_hour',
+              used_percent: 64,
+              status: 'allowed',
+              resets_at: '2026-10-22T15:00:00.000Z',
+            },
+            {
+              window: 'seven_day',
+              used_percent: 41,
+              status: 'allowed',
+              resets_at: '2026-10-27T00:00:00.000Z',
+            },
+          ],
+          observed_at: '2026-10-22T12:00:00.000Z',
+        },
+      ],
       os: 'darwin',
       arch: 'arm64',
       repos: [
@@ -1476,6 +1498,7 @@ export function mockMachines(now: Date): MachineDetail[] {
         skill: [{ name: 'pr', version: null, authed: null, repo: 'github.com/benjgrad/conductor' }],
         agent: [],
         claude: [{ name: 'claude', version: '2.1.0', authed: null, repo: null }],
+        codex: [],
       },
       alerts: [
         {
@@ -1534,6 +1557,9 @@ export function mockMachines(now: Date): MachineDetail[] {
       },
       skip_permissions_default: false,
       skip_permissions_supported: false,
+      agent_runtime_default: 'auto',
+      agent_runtimes: ['claude'],
+      agent_usage: null,
       os: 'linux',
       arch: 'x64',
       repos: [{ remote: null, path: '/home/ben/scratch', mode: 'reference', default_branch: null }],
@@ -1543,6 +1569,7 @@ export function mockMachines(now: Date): MachineDetail[] {
         skill: [],
         agent: [],
         claude: [{ name: 'claude', version: '2.0.14', authed: null, repo: null }],
+        codex: [],
       },
       alerts: [],
       live_sessions: [],

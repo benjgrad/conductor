@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   API_PATHS,
   PermissionDecisionRequestSchema,
+  SetAgentRuntimeRequestSchema,
   SetSkipPermissionsRequestSchema,
   UuidSchema,
   type BoardSseEvent,
@@ -233,6 +234,37 @@ export const registerPermissionRoutes: FastifyPluginAsync<PermissionRoutesOption
       `ticket ${id}: skip permissions set to ${String(body.skip_permissions)} by ${auth.user.id}` +
         (out.decided.length > 0 ? ` (allowed ${out.decided.length} pending prompt(s))` : ''),
     );
+    return (await loadTicketDetail(db, id, accountId)) ?? notFound();
+  });
+
+  /**
+   * ADR-0050: pin the ticket's agent conversations to a runtime (or null = the machine's default),
+   * in any column, at any time. It applies from the next fresh conversation; a resume keeps its
+   * conversation's runtime.
+   */
+  app.put<IdParams>(API_PATHS.ticketAgentRuntime(':id'), async (req, reply) => {
+    const id = req.params.id;
+    const notFound = () => sendError(reply, 404, 'not_found', `ticket ${id} not found`);
+    if (!UuidSchema.safeParse(id).success) return notFound();
+    const body = parseBody(SetAgentRuntimeRequestSchema, req.body, reply);
+    if (!body) return reply;
+    const accountId = req.auth!.scope.account_id;
+    const events = await withTransaction(db, async (tx) => {
+      const own = await tx.query('SELECT 1 FROM ticket WHERE id = $1 AND account_id = $2', [
+        id,
+        accountId,
+      ]);
+      if (own.rowCount === 0) return null;
+      // The engine's lock order: session, then ticket.
+      const session = await latestSession(tx, id, true);
+      await tx.query('UPDATE ticket SET agent_runtime = $2 WHERE id = $1', [
+        id,
+        body.agent_runtime,
+      ]);
+      return session === null ? [] : await cardUpserted(tx, session.id);
+    });
+    if (events === null) return notFound();
+    for (const e of events) boardBus.publish(e);
     return (await loadTicketDetail(db, id, accountId)) ?? notFound();
   });
   return Promise.resolve();

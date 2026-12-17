@@ -452,6 +452,15 @@ export const MACHINE_ROW_FIXTURES: Record<'online' | 'revoked', MachineRow> = {
     },
     skip_permissions_default: false,
     skip_permissions_supported: true,
+    agent_runtime_default: 'auto',
+    agent_runtimes: ['claude', 'codex'],
+    agent_usage: [
+      {
+        runtime: 'claude',
+        windows: [{ window: 'five_hour', used_percent: 92, status: 'warning', resets_at: ts }],
+        observed_at: ts,
+      },
+    ],
   },
   revoked: {
     id: 'b1c2d3e4-f5a6-4b7c-9d8e-0f1a2b3c4d5e',
@@ -481,6 +490,9 @@ export const MACHINE_ROW_FIXTURES: Record<'online' | 'revoked', MachineRow> = {
     last_cleanup: null,
     skip_permissions_default: true,
     skip_permissions_supported: false,
+    agent_runtime_default: 'auto',
+    agent_runtimes: ['claude'],
+    agent_usage: null,
   },
 };
 
@@ -511,6 +523,7 @@ export const MACHINE_DETAIL_FIXTURE: MachineDetail = {
     skill: [{ name: 'pr', version: null, authed: null, repo: 'github.com/benjgrad/conductor' }],
     agent: [],
     claude: [{ name: 'claude', version: '2.1.0', authed: null, repo: null }],
+    codex: [],
   },
   alerts: [
     {

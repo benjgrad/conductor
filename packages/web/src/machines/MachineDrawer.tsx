@@ -1,5 +1,7 @@
 import {
+  AGENT_RUNTIME_DEFAULTS,
   RepoRuleListSchema,
+  type AgentRuntimeDefault,
   type MachineCapabilityDto,
   type MachineDetail,
   type UpdateMachineRequest,
@@ -9,6 +11,7 @@ import { errorMessage } from '../api/client.js';
 import { ago } from '../components/format.js';
 import { Sheet } from '../components/Sheet.js';
 import { SkipPermissionsConfirm } from '../components/SkipPermissions.js';
+import { AgentUsageList } from '../components/AgentRuntime.js';
 import { useToast } from '../components/Toast.js';
 import { cannotTakeReasons, machineProblems, shortRepo } from './format.js';
 import { RenameForm } from './RenameForm.js';
@@ -20,6 +23,7 @@ const KINDS: { key: keyof MachineDetail['capabilities']; title: string }[] = [
   { key: 'skill', title: 'Skills' },
   { key: 'agent', title: 'Agents' },
   { key: 'claude', title: 'Claude' },
+  { key: 'codex', title: 'Codex' },
 ];
 
 interface MachineDrawerProps {
@@ -156,7 +160,14 @@ export function MachineDrawer({
 
       <RepoRules key={machine.id} machine={machine} onSave={onSaveRules} />
       {machine.revoked_at === null && (
-        <SkipPermissionsDefault key={`skip-${machine.id}`} machine={machine} onSave={onSaveRules} />
+        <>
+          <SkipPermissionsDefault
+            key={`skip-${machine.id}`}
+            machine={machine}
+            onSave={onSaveRules}
+          />
+          <AgentRuntimeDefault key={`agent-${machine.id}`} machine={machine} onSave={onSaveRules} />
+        </>
       )}
 
       <section aria-label="Capabilities">
@@ -362,3 +373,75 @@ function SkipPermissionsDefault({
     </section>
   );
 }
+
+/**
+ * ADR-0050: the machine's default agent runtime for new conversations (a ticket's pin wins), and
+ * the usage windows its agents last reported. `auto` prefers Claude and moves new conversations
+ * to Codex while a Claude window is at 90% or more.
+ */
+function AgentRuntimeDefault({
+  machine,
+  onSave,
+}: {
+  machine: MachineDetail;
+  onSave: (req: UpdateMachineRequest) => Promise<unknown>;
+}) {
+  const [value, setValue] = useState<AgentRuntimeDefault>(machine.agent_runtime_default);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+  const hasCodex = machine.agent_runtimes.includes('codex');
+
+  async function save(next: AgentRuntimeDefault) {
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave({ agent_runtime_default: next });
+      setValue(next);
+      toast(`New conversations here: ${AGENT_RUNTIME_DEFAULT_LABELS[next]}`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section aria-label="Agent runtime">
+      <h3>Agent</h3>
+      <label>
+        Default agent{' '}
+        <select
+          value={value}
+          disabled={saving}
+          onChange={(e) => void save(e.target.value as AgentRuntimeDefault)}
+        >
+          {AGENT_RUNTIME_DEFAULTS.map((d) => (
+            <option key={d} value={d}>
+              {AGENT_RUNTIME_DEFAULT_LABELS[d]}
+            </option>
+          ))}
+        </select>{' '}
+        <span className="muted">(a ticket's own choice wins)</span>
+      </label>
+      {!hasCodex && (
+        <p className="muted">
+          Codex isn't installed on this machine (or its daemon is too old): every agent runs on
+          Claude.
+        </p>
+      )}
+      <AgentUsageList usage={machine.agent_usage} />
+      {error !== null && (
+        <p className="machine-warning" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+const AGENT_RUNTIME_DEFAULT_LABELS: Record<AgentRuntimeDefault, string> = {
+  auto: 'Auto (Claude, Codex near the usage limit)',
+  claude: 'Claude',
+  codex: 'Codex',
+};

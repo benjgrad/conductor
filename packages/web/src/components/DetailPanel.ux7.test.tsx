@@ -288,6 +288,8 @@ describe('accessibility (NFR-3)', () => {
       'Result',
       // ADR-0039: the ticket's skip-permissions setting, while the session isn't finished.
       'Agent permissions',
+      // ADR-0051: the ticket's agent runtime pin.
+      'Agent',
     ]);
     for (const name of ['Situation', 'Task', 'Action', 'Steps', 'Technical details']) {
       const b = toggle(name);

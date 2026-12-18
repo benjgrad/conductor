@@ -1,7 +1,12 @@
 // ADR-0050: a Claude usage limit through the real EngineService and sweep. `agent.usage_limited`
 // pauses the session, fences it and marks its machine limited; the sweep resumes it once
 // `resume_at` has passed (`pause.elapsed`), and clears a stale one. Needs `pnpm db:up`.
-import { pausedMarkOf, USAGE_LIMIT_BUFFER_MS, USAGE_LIMIT_RESUME_TEXT } from '@conductor/shared';
+import {
+  AGENT_RUNTIME_AVOID_KEY,
+  pausedMarkOf,
+  USAGE_LIMIT_BUFFER_MS,
+  USAGE_LIMIT_RESUME_TEXT,
+} from '@conductor/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { InMemoryBoardBus, InMemoryOutputBus } from '../../src/contracts.js';
 import type { SessionRow } from '../../src/db/types.js';
@@ -22,7 +27,7 @@ const make = () =>
 beforeEach(async () => {
   t += 10 * 24 * HOUR; // every test runs later than the last one's pauses
   outputBus = new InMemoryOutputBus();
-  await db.pool.query('UPDATE machine SET usage_limited_until = NULL');
+  await db.pool.query("UPDATE machine SET usage_limited_until = NULL, features = '{}'");
 });
 
 const session = async (id: string) =>
@@ -74,6 +79,101 @@ describe('agent.usage_limited (ADR-0050)', () => {
       resume_at: resumeAt.toISOString(),
     });
     expect(await limitedUntil()).toEqual(resumeAt);
+  });
+});
+
+// ADR-0051 regression (docs/reports/2026-12-18-codex-fallback-not-taken.md): the same Claude limit
+// on a machine whose daemon can run Codex and reports it as an alternative restarts the state on
+// Codex; with no alternative (a daemon that didn't enable Codex, as on 2026-12-18) it pauses.
+describe('agent.usage_limited with Codex available vs unavailable (ADR-0051)', () => {
+  const CLAUDE_CONVERSATION = 'claude-conv-1';
+
+  /** `running()` with a Claude conversation, on a machine with these daemon features. */
+  async function runningOn(features: string[]): Promise<string> {
+    await db.pool.query('UPDATE machine SET features = $2 WHERE id = $1', [MACHINE, features]);
+    const id = await running();
+    await make().engine.applyEvent(id, {
+      type: 'agent.claude_session_id',
+      claude_session_id: CLAUDE_CONVERSATION,
+      runtime: 'claude',
+    });
+    expect((await session(id)).claude_session_id).toBe(CLAUDE_CONVERSATION);
+    return id;
+  }
+  const limit = (alternatives: ('claude' | 'codex')[] | undefined) => ({
+    type: 'agent.usage_limited' as const,
+    resets_at: reset(),
+    limit_type: 'five_hour',
+    message: 'Claude usage limit reached (five_hour)',
+    runtime: 'claude' as const,
+    ...(alternatives !== undefined ? { alternatives } : {}),
+  });
+  const starts = async (id: string) =>
+    (
+      await db.pool.query<{ target: string; payload: Record<string, unknown> }>(
+        "SELECT target, payload FROM outbox WHERE session_id = $1 AND kind = 'start_session' " +
+          'ORDER BY id',
+        [id],
+      )
+    ).rows;
+  const resets = async (id: string) =>
+    (
+      await db.pool.query<{ payload: Record<string, unknown> }>(
+        "SELECT payload FROM event WHERE session_id = $1 AND type = 'conversation.reset'",
+        [id],
+      )
+    ).rows.map((r) => r.payload);
+
+  it('Codex available: a fresh Codex conversation, the avoid marker, the machine not marked', async () => {
+    const id = await runningOn(['codex']);
+    const before = await starts(id);
+    const res = await make().engine.applyEvent(id, limit(['codex']));
+    expect(res.status).toBe('applied');
+    const s = await session(id);
+    expect(s.status).not.toBe('paused');
+    expect(s.claude_session_id).toBeNull();
+    expect(s.context[AGENT_RUNTIME_AVOID_KEY]).toEqual({
+      runtime: 'claude',
+      until: new Date(reset()).toISOString(),
+    });
+    const after = await starts(id);
+    expect(after).toHaveLength(before.length + 1);
+    const restart = after.at(-1)!;
+    expect(restart.target).toBe(`machine:${MACHINE}`);
+    expect(restart.payload.agent_runtime).toBe('codex');
+    expect(restart.payload.resume_claude_session_id ?? null).toBeNull();
+    expect(await resets(id)).toEqual([
+      { claude_session_id: CLAUDE_CONVERSATION, reason: 'rate_limited' },
+    ]);
+    expect(await limitedUntil()).toBeNull();
+  });
+
+  it('Codex unavailable (no alternative): paused until the reset, the machine marked', async () => {
+    // A daemon without the codex feature sends an empty list, which the wire drops (absent).
+    const id = await runningOn([]);
+    const before = await starts(id);
+    expect((await make().engine.applyEvent(id, limit(undefined))).status).toBe('applied');
+    const s = await session(id);
+    expect(s.status).toBe('paused');
+    expect(s.claude_session_id).toBe(CLAUDE_CONVERSATION);
+    const resumeAt = new Date(Date.parse(reset()) + USAGE_LIMIT_BUFFER_MS);
+    expect(pausedMarkOf(s.context)).toMatchObject({
+      cause: 'usage_limit',
+      resume_at: resumeAt.toISOString(),
+    });
+    expect(s.context[AGENT_RUNTIME_AVOID_KEY]).toBeUndefined();
+    expect(await starts(id)).toHaveLength(before.length);
+    expect(await resets(id)).toEqual([]);
+    expect(await limitedUntil()).toEqual(resumeAt);
+  });
+
+  it('a Codex machine whose alternative is gone (Codex limited too) pauses as well', async () => {
+    const id = await runningOn(['codex']);
+    await make().engine.applyEvent(id, limit([]));
+    const s = await session(id);
+    expect(s.status).toBe('paused');
+    expect(pausedMarkOf(s.context)).toMatchObject({ cause: 'usage_limit' });
+    expect(await resets(id)).toEqual([]);
   });
 });
 

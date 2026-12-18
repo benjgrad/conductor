@@ -14,7 +14,11 @@ export function engineEventForSessionEvent(p: SessionEventPayload): EngineEvent 
         port_range: { base: p.data.port_range.base, count: p.data.port_range.count },
       };
     case 'claude_session_id':
-      return { type: 'agent.claude_session_id', claude_session_id: p.data.id };
+      return {
+        type: 'agent.claude_session_id',
+        claude_session_id: p.data.id,
+        ...(p.data.runtime !== undefined ? { runtime: p.data.runtime } : {}),
+      };
     case 'complete_state':
       // ADR-0011: the transition the agent named and its reason; absent (old daemons, old
       // workflows) stays absent, which apply reads as null (`done`).
@@ -36,12 +40,15 @@ export function engineEventForSessionEvent(p: SessionEventPayload): EngineEvent 
     case 'no_outcome':
       return { type: 'agent.no_outcome', last_output: p.data.last_output };
     case 'usage_limited':
-      // ADR-0050: the engine pauses the session until the limit window has reset.
+      // ADR-0050: the engine pauses the session until the limit window has reset; ADR-0051: or
+      // restarts it on an alternative runtime (the gateway empties them for a pinned ticket).
       return {
         type: 'agent.usage_limited',
         resets_at: p.data.resets_at,
         limit_type: p.data.limit_type,
         message: p.data.message,
+        ...(p.data.runtime !== undefined ? { runtime: p.data.runtime } : {}),
+        ...(p.data.alternatives !== undefined ? { alternatives: p.data.alternatives } : {}),
       };
     case 'exit':
       return {

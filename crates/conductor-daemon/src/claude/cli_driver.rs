@@ -679,7 +679,7 @@ pub fn start_notes(
 /// Take the longest decodable UTF-8 prefix of `carry` (invalid bytes become U+FFFD) and leave an
 /// incomplete trailing character in it for the next read. `last`: no more bytes are coming, so
 /// take everything.
-fn take_utf8(carry: &mut Vec<u8>, last: bool) -> String {
+pub(crate) fn take_utf8(carry: &mut Vec<u8>, last: bool) -> String {
     let mut out = String::new();
     loop {
         match std::str::from_utf8(carry) {
@@ -1149,7 +1149,7 @@ async fn run(
 }
 
 /// The line without its `\n` / `\r\n` (readline's `crlfDelay: Infinity`).
-fn trim_eol(s: &str) -> &str {
+pub(crate) fn trim_eol(s: &str) -> &str {
     let s = s.strip_suffix('\n').unwrap_or(s);
     s.strip_suffix('\r').unwrap_or(s)
 }
@@ -1356,7 +1356,7 @@ impl ClaudeDriver for CliDriver {
 }
 
 /// 06 §Attachments: the session's attach target; a reviewer gets none.
-fn attach_target(opts: &DriverStartOptions) -> Option<AttachTarget> {
+pub(crate) fn attach_target(opts: &DriverStartOptions) -> Option<AttachTarget> {
     opts.attach.clone().filter(|_| !opts.review)
 }
 
@@ -1366,25 +1366,25 @@ fn attach_tool(opts: &DriverStartOptions) -> Option<&'static str> {
 }
 
 /// ADR-0038: where `publish_page` posts: the attach target, for a state with the `pages` tool.
-fn publish_target(opts: &DriverStartOptions) -> Option<AttachTarget> {
+pub(crate) fn publish_target(opts: &DriverStartOptions) -> Option<AttachTarget> {
     attach_target(opts).filter(|_| opts.publish_pages)
 }
 
 /// ADR-0047: where `save_memory` posts: the attach target, for a state with the `memory` tool.
-fn memory_target(opts: &DriverStartOptions) -> Option<AttachTarget> {
+pub(crate) fn memory_target(opts: &DriverStartOptions) -> Option<AttachTarget> {
     attach_target(opts).filter(|_| opts.save_memories)
 }
 
 /// R4: the session's `run_gate` handler: a working agent's (never a reviewer's), and only when
 /// an allowed transition runs checks, exactly when the outcome server lists the tool.
-fn run_gate_handler(opts: &DriverStartOptions) -> Option<RunGateHandler> {
+pub(crate) fn run_gate_handler(opts: &DriverStartOptions) -> Option<RunGateHandler> {
     let hook = opts.run_gate.as_ref().filter(|_| !opts.review)?;
     (!checked_transitions(opts.transitions.as_deref()).is_empty()).then(|| hook.0.clone())
 }
 
 /// 10-contracts §Set branch: the session's `set_branch` handler: a working agent's, never a
 /// reviewer's, exactly when the outcome server lists the tool.
-fn set_branch_handler(opts: &DriverStartOptions) -> Option<SetBranchHandler> {
+pub(crate) fn set_branch_handler(opts: &DriverStartOptions) -> Option<SetBranchHandler> {
     opts.set_branch
         .as_ref()
         .filter(|_| !opts.review)
@@ -1392,7 +1392,7 @@ fn set_branch_handler(opts: &DriverStartOptions) -> Option<SetBranchHandler> {
 }
 
 /// `publish_page`'s handler: posts to `target`'s orchestrator (ADR-0038).
-fn publish_handler(target: AttachTarget) -> PublishPageHandler {
+pub(crate) fn publish_handler(target: AttachTarget) -> PublishPageHandler {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -1404,7 +1404,7 @@ fn publish_handler(target: AttachTarget) -> PublishPageHandler {
 }
 
 /// `save_memory`'s handler: posts to `target`'s orchestrator (ADR-0047).
-fn memory_handler(target: AttachTarget) -> SaveMemoryHandler {
+pub(crate) fn memory_handler(target: AttachTarget) -> SaveMemoryHandler {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -1416,7 +1416,7 @@ fn memory_handler(target: AttachTarget) -> SaveMemoryHandler {
 }
 
 /// `attach_file`'s handler: uploads to `target` (06 §Attachments).
-fn attach_handler(target: AttachTarget) -> AttachFileHandler {
+pub(crate) fn attach_handler(target: AttachTarget) -> AttachFileHandler {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()

@@ -747,6 +747,81 @@
             "total_mb",
             "low"
           ]
+        },
+        "agent_usage": {
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "runtime": {
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex"
+                ]
+              },
+              "windows": {
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "window": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "used_percent": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "allowed",
+                        "warning",
+                        "rejected",
+                        "unknown"
+                      ]
+                    },
+                    "resets_at": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/definitions/IsoDateTime"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "window",
+                    "used_percent",
+                    "status",
+                    "resets_at"
+                  ]
+                }
+              },
+              "observed_at": {
+                "$ref": "#/definitions/IsoDateTime"
+              }
+            },
+            "required": [
+              "runtime",
+              "windows",
+              "observed_at"
+            ]
+          }
         }
       },
       "required": [
@@ -1030,6 +1105,22 @@
             "kind": {
               "type": "string",
               "const": "claude"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "codex"
             },
             "version": {
               "type": "string"
@@ -1388,6 +1479,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ]
         }
       },
       "required": [
@@ -1581,6 +1679,24 @@
         "message": {
           "type": "string",
           "maxLength": 1000
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "alternatives": {
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ]
+          }
         }
       },
       "required": [

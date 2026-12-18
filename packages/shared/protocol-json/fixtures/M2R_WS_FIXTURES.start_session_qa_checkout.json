@@ -18,6 +18,7 @@
     "resume_claude_session_id": null,
     "max_budget_usd": 2,
     "env": {},
+    "agent_runtime": "codex",
     "review": true,
     "model": "opus",
     "transitions": [

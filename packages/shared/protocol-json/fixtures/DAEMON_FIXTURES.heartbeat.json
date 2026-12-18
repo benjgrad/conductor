@@ -24,6 +24,20 @@
         "kept": 3,
         "freed_mb": 14336
       }
-    }
+    },
+    "agent_usage": [
+      {
+        "runtime": "claude",
+        "windows": [
+          {
+            "window": "five_hour",
+            "used_percent": 92,
+            "status": "warning",
+            "resets_at": "2026-01-01T05:00:00.000Z"
+          }
+        ],
+        "observed_at": "2026-10-22T12:00:00.000Z"
+      }
+    ]
   }
 }

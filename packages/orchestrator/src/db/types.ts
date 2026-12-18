@@ -81,6 +81,15 @@ export interface MachineRow {
    */
   skip_permissions_default?: boolean;
   /**
+   * ADR-0051 (migration 1765000000000): the default agent runtime for new conversations
+   * (`auto` | `claude` | `codex`), and the per-runtime usage windows (AgentUsage[]) of the last
+   * heartbeat that reported them, with when. Optional only so hand-built rows in tests may leave
+   * them out (≡ auto / null).
+   */
+  agent_runtime_default?: string;
+  agent_usage?: unknown;
+  agent_usage_at?: Date | null;
+  /**
    * ADR-0050 (migration 1764900000000): its Claude account hit a usage limit; the claim gives it no
    * work until then. null = not limited. Optional only so hand-built rows in tests may leave it out.
    */
@@ -238,6 +247,11 @@ export interface TicketRow {
    */
   skip_permissions?: boolean | null;
   /**
+   * ADR-0051 (migration 1765000000000): the agent runtime this ticket is pinned to; null = the
+   * machine's default. Optional only so hand-built rows in tests may leave it out.
+   */
+  agent_runtime?: string | null;
+  /**
    * UX-13a: uuid, FK agent: the teammate the claim assigned (migration 1762000000000). Never
    * cleared; null = not assigned yet (queued, or a ticket from before UX-13a).
    */
@@ -282,6 +296,11 @@ export interface SessionRow {
   worktree_path: string | null;
   branch: string | null;
   claude_session_id: string | null;
+  /**
+   * ADR-0051 (migration 1765000000000): the runtime of `claude_session_id`'s conversation (a Codex
+   * thread id when `codex`); null = Claude or unknown. Optional for hand-built rows.
+   */
+  agent_runtime?: string | null;
   /** uuid: command_id of the current start_session (written by the EngineService wrapper). */
   agent_command_id: string | null;
   /** A live Claude process exists for agent_command_id (SessionSnapshot.agent_process_live). */

@@ -2,6 +2,20 @@
   "fencing_token": null,
   "msg_id": "00000000-0000-4000-8000-0000000c0003",
   "payload": {
+    "agent_usage": [
+      {
+        "observed_at": "2026-10-22T12:00:00.000Z",
+        "runtime": "claude",
+        "windows": [
+          {
+            "resets_at": "2026-01-01T05:00:00.000Z",
+            "status": "warning",
+            "used_percent": 92.0,
+            "window": "five_hour"
+          }
+        ]
+      }
+    ],
     "cpu_free": 6.5,
     "disk": {
       "last_cleanup": {

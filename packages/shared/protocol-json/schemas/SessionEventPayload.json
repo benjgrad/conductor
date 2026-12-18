@@ -244,6 +244,13 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ]
         }
       },
       "required": [
@@ -437,6 +444,24 @@
         "message": {
           "type": "string",
           "maxLength": 1000
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "alternatives": {
+          "maxItems": 2,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ]
+          }
         }
       },
       "required": [

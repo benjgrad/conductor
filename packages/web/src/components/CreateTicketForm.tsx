@@ -1,5 +1,7 @@
 import {
+  AGENT_RUNTIME_LABELS,
   CONDUCTOR_WORKFLOW_ID,
+  type AgentRuntime,
   DEFAULT_TICKET_PRIORITY,
   TICKET_KINDS,
   TICKET_SIZES,
@@ -73,6 +75,9 @@ export function CreateTicketForm({
   // The machines that may work on it (`machines`); none checked = any machine with the repo.
   const [machines, setMachines] = useState<MachineRow[]>([]);
   const [machineIds, setMachineIds] = useState<string[]>([]);
+  // ADR-0051: pin its agent to Claude or Codex; null = the machine's default.
+  const [agentRuntime, setAgentRuntime] = useState<AgentRuntime | null>(null);
+  const anyCodex = machines.some((m) => m.agent_runtimes.includes('codex'));
   // ADR-0039: the ticket's own base; null = its kind's default.
   const [base, setBase] = useState<BaseChoice>({ value: null, valid: true });
   const [baseKey, setBaseKey] = useState(0);
@@ -179,6 +184,7 @@ export function CreateTicketForm({
         ...(uploads.ids.length > 0 ? { attachment_ids: uploads.ids } : {}),
         ...(backlog ? { backlog: true } : {}),
         ...(machineIds.length > 0 ? { machines: machineIds } : {}),
+        ...(agentRuntime !== null ? { agent_runtime: agentRuntime } : {}),
       });
       uploads.reset();
       setTitle('');
@@ -188,6 +194,7 @@ export function CreateTicketForm({
       setSize(null);
       setBacklog(false);
       setMachineIds([]);
+      setAgentRuntime(null);
       setBase({ value: null, valid: true });
       setBaseKey((k) => k + 1);
       // The repo stays chosen; its ranking changed.
@@ -320,6 +327,23 @@ export function CreateTicketForm({
             ))}
           </fieldset>
         </details>
+      )}
+      {(anyCodex || agentRuntime !== null) && (
+        <label>
+          Agent
+          <select
+            value={agentRuntime ?? 'default'}
+            onChange={(e) =>
+              setAgentRuntime(
+                e.target.value === 'default' ? null : (e.target.value as AgentRuntime),
+              )
+            }
+          >
+            <option value="default">Machine default</option>
+            <option value="claude">{AGENT_RUNTIME_LABELS.claude}</option>
+            <option value="codex">{AGENT_RUNTIME_LABELS.codex}</option>
+          </select>
+        </label>
       )}
       <label className="wide checkbox-field">
         <input type="checkbox" checked={backlog} onChange={(e) => setBacklog(e.target.checked)} />

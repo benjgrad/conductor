@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AgentRuntimeSchema } from '../agents/runtime.js';
 import { QuestionOptionsSchema } from '../protocol/question-options.js';
 import {
   CommandKindSchema,
@@ -423,7 +424,12 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
    * D `claude_session_id`. While a review step runs (ADR-0009) it is the reviewer's and goes to
    * `review.claude_session_id`; `claude_session_id` stays the worker's.
    */
-  z.object({ type: z.literal('agent.claude_session_id'), claude_session_id: z.string() }),
+  z.object({
+    type: z.literal('agent.claude_session_id'),
+    claude_session_id: z.string(),
+    /** ADR-0051: the runtime the conversation belongs to. Absent ≡ `claude`. */
+    runtime: AgentRuntimeSchema.optional(),
+  }),
   /**
    * D `complete_state`: the agent takes transition `transition` (ADR-0011) with `reason`. A null or
    * absent `transition` means `done` (old prompts). The name must be an agent-actor transition
@@ -469,12 +475,17 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
    * `usageLimitResumeAt`), so the sweep resumes it (`pause.elapsed`) once the window has reset.
    * After USAGE_LIMIT_MAX_AUTO_RESUMES pauses in a row with no outcome, `resume_at` is null: a
    * human resumes it. The wrapper also sets the machine's `usage_limited_until`.
+   * ADR-0051: with an `alternatives` runtime other than `runtime` (and fewer than
+   * RATE_LIMIT_SWITCHES_MAX switches this visit, not QA / triage) the state restarts there as a
+   * fresh conversation instead (`onRateLimited`); the gateway empties it for a pinned ticket.
    */
   z.object({
     type: z.literal('agent.usage_limited'),
     resets_at: IsoDateTimeSchema.nullable(),
     limit_type: z.string().max(64).nullable(),
     message: z.string().max(1000),
+    runtime: AgentRuntimeSchema.optional(),
+    alternatives: z.array(AgentRuntimeSchema).optional(),
   }),
   /**
    * D `exit`: the Claude process of start_session `command_id` exited. Ignored unless
@@ -774,7 +785,12 @@ export type EngineEventType = EngineEvent['type'];
  * Why a Claude conversation was forgotten (`conversation_reset.reason`): `not_on_machine` (a
  * start refused `no_conversation`), `user_requested` (`human.fresh_conversation`).
  */
-export const CONVERSATION_RESET_REASONS = ['not_on_machine', 'user_requested'] as const;
+export const CONVERSATION_RESET_REASONS = [
+  'not_on_machine',
+  'user_requested',
+  // ADR-0051: the runtime hit its usage limit and the state restarted on another runtime.
+  'rate_limited',
+] as const;
 export const ConversationResetReasonSchema = z.enum(CONVERSATION_RESET_REASONS);
 export type ConversationResetReason = z.infer<typeof ConversationResetReasonSchema>;
 

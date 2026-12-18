@@ -1201,6 +1201,8 @@ pub enum Capability {
     },
     #[serde(rename = "claude")]
     Claude { version: ::std::string::String },
+    #[serde(rename = "codex")]
+    Codex { version: ::std::string::String },
 }
 ///`CapabilityName`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -1258,6 +1260,59 @@ impl<'de> ::serde::Deserialize<'de> for CapabilityName {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct ClaudeSessionIdEventData {
     pub id: ::std::string::String,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub runtime: ::std::option::Option<ClaudeSessionIdEventDataRuntime>,
+}
+///`ClaudeSessionIdEventDataRuntime`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ClaudeSessionIdEventDataRuntime {
+    #[serde(rename = "claude")]
+    Claude,
+    #[serde(rename = "codex")]
+    Codex,
+}
+impl ::std::fmt::Display for ClaudeSessionIdEventDataRuntime {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Claude => f.write_str("claude"),
+            Self::Codex => f.write_str("codex"),
+        }
+    }
+}
+impl ::std::str::FromStr for ClaudeSessionIdEventDataRuntime {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ClaudeSessionIdEventDataRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ClaudeSessionIdEventDataRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///`CleanupReport`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
@@ -3306,6 +3361,8 @@ impl ::std::convert::From<::serde_json::Map<::std::string::String, ::serde_json:
 ///`HeartbeatPayload`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct HeartbeatPayload {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub agent_usage: ::std::vec::Vec<HeartbeatPayloadAgentUsageItem>,
     pub cpu_free: f64,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub disk: ::std::option::Option<HeartbeatPayloadDisk>,
@@ -3314,6 +3371,192 @@ pub struct HeartbeatPayload {
     pub draining: ::std::option::Option<HeartbeatPayloadDraining>,
     pub mem_free_mb: i64,
     pub sessions: ::std::vec::Vec<HeartbeatPayloadSessionsItem>,
+}
+///`HeartbeatPayloadAgentUsageItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct HeartbeatPayloadAgentUsageItem {
+    pub observed_at: IsoDateTime,
+    pub runtime: HeartbeatPayloadAgentUsageItemRuntime,
+    pub windows: ::std::vec::Vec<HeartbeatPayloadAgentUsageItemWindowsItem>,
+}
+///`HeartbeatPayloadAgentUsageItemRuntime`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HeartbeatPayloadAgentUsageItemRuntime {
+    #[serde(rename = "claude")]
+    Claude,
+    #[serde(rename = "codex")]
+    Codex,
+}
+impl ::std::fmt::Display for HeartbeatPayloadAgentUsageItemRuntime {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Claude => f.write_str("claude"),
+            Self::Codex => f.write_str("codex"),
+        }
+    }
+}
+impl ::std::str::FromStr for HeartbeatPayloadAgentUsageItemRuntime {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for HeartbeatPayloadAgentUsageItemRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HeartbeatPayloadAgentUsageItemRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`HeartbeatPayloadAgentUsageItemWindowsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct HeartbeatPayloadAgentUsageItemWindowsItem {
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub resets_at: ::std::option::Option<IsoDateTime>,
+    pub status: HeartbeatPayloadAgentUsageItemWindowsItemStatus,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub used_percent: ::std::option::Option<f64>,
+    pub window: HeartbeatPayloadAgentUsageItemWindowsItemWindow,
+}
+///`HeartbeatPayloadAgentUsageItemWindowsItemStatus`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HeartbeatPayloadAgentUsageItemWindowsItemStatus {
+    #[serde(rename = "allowed")]
+    Allowed,
+    #[serde(rename = "warning")]
+    Warning,
+    #[serde(rename = "rejected")]
+    Rejected,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+impl ::std::fmt::Display for HeartbeatPayloadAgentUsageItemWindowsItemStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Allowed => f.write_str("allowed"),
+            Self::Warning => f.write_str("warning"),
+            Self::Rejected => f.write_str("rejected"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+impl ::std::str::FromStr for HeartbeatPayloadAgentUsageItemWindowsItemStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "allowed" => Ok(Self::Allowed),
+            "warning" => Ok(Self::Warning),
+            "rejected" => Ok(Self::Rejected),
+            "unknown" => Ok(Self::Unknown),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for HeartbeatPayloadAgentUsageItemWindowsItemStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HeartbeatPayloadAgentUsageItemWindowsItemStatus
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`HeartbeatPayloadAgentUsageItemWindowsItemWindow`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HeartbeatPayloadAgentUsageItemWindowsItemWindow(::std::string::String);
+impl ::std::ops::Deref for HeartbeatPayloadAgentUsageItemWindowsItemWindow {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<HeartbeatPayloadAgentUsageItemWindowsItemWindow>
+    for ::std::string::String
+{
+    fn from(value: HeartbeatPayloadAgentUsageItemWindowsItemWindow) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for HeartbeatPayloadAgentUsageItemWindowsItemWindow {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 40usize {
+            return Err("longer than 40 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for HeartbeatPayloadAgentUsageItemWindowsItemWindow {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HeartbeatPayloadAgentUsageItemWindowsItemWindow
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HeartbeatPayloadAgentUsageItemWindowsItemWindow {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 ///`HeartbeatPayloadDisk`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
@@ -6078,6 +6321,8 @@ pub struct SpendEventDataUsage {
 ///`StartSessionPayload`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct StartSessionPayload {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub agent_runtime: ::std::option::Option<StartSessionPayloadAgentRuntime>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub attachments: ::std::vec::Vec<StartSessionPayloadAttachmentsItem>,
     pub base_ref: ::std::string::String,
@@ -6116,6 +6361,57 @@ pub struct StartSessionPayload {
     )]
     pub worktree_setup:
         ::std::option::Option<::std::option::Option<StartSessionPayloadWorktreeSetup>>,
+}
+///`StartSessionPayloadAgentRuntime`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum StartSessionPayloadAgentRuntime {
+    #[serde(rename = "claude")]
+    Claude,
+    #[serde(rename = "codex")]
+    Codex,
+}
+impl ::std::fmt::Display for StartSessionPayloadAgentRuntime {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Claude => f.write_str("claude"),
+            Self::Codex => f.write_str("codex"),
+        }
+    }
+}
+impl ::std::str::FromStr for StartSessionPayloadAgentRuntime {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for StartSessionPayloadAgentRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for StartSessionPayloadAgentRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///`StartSessionPayloadAttachmentsItem`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
@@ -6899,11 +7195,66 @@ impl ::std::convert::TryFrom<::std::string::String> for UpdateFailedStage {
 ///`UsageLimitedEventData`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct UsageLimitedEventData {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub alternatives: ::std::vec::Vec<UsageLimitedEventDataAlternativesItem>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub limit_type: ::std::option::Option<UsageLimitedEventDataLimitType>,
     pub message: UsageLimitedEventDataMessage,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub resets_at: ::std::option::Option<IsoDateTime>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub runtime: ::std::option::Option<UsageLimitedEventDataRuntime>,
+}
+///`UsageLimitedEventDataAlternativesItem`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum UsageLimitedEventDataAlternativesItem {
+    #[serde(rename = "claude")]
+    Claude,
+    #[serde(rename = "codex")]
+    Codex,
+}
+impl ::std::fmt::Display for UsageLimitedEventDataAlternativesItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Claude => f.write_str("claude"),
+            Self::Codex => f.write_str("codex"),
+        }
+    }
+}
+impl ::std::str::FromStr for UsageLimitedEventDataAlternativesItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for UsageLimitedEventDataAlternativesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UsageLimitedEventDataAlternativesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///`UsageLimitedEventDataLimitType`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -7003,6 +7354,57 @@ impl<'de> ::serde::Deserialize<'de> for UsageLimitedEventDataMessage {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+///`UsageLimitedEventDataRuntime`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum UsageLimitedEventDataRuntime {
+    #[serde(rename = "claude")]
+    Claude,
+    #[serde(rename = "codex")]
+    Codex,
+}
+impl ::std::fmt::Display for UsageLimitedEventDataRuntime {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Claude => f.write_str("claude"),
+            Self::Codex => f.write_str("codex"),
+        }
+    }
+}
+impl ::std::str::FromStr for UsageLimitedEventDataRuntime {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for UsageLimitedEventDataRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UsageLimitedEventDataRuntime {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 ///`WorkAssignmentPayload`
@@ -7186,6 +7588,7 @@ pub const CONDUCTOR_PORT_ENV: &str = "CONDUCTOR_PORT";
 pub const DAEMON_AUTH_HEADER: &str = "authorization";
 pub const DAEMON_FEATURE_AGENT_ATTACHMENTS: &str = "agent_attachments";
 pub const DAEMON_FEATURE_ASSISTANT_JOB: &str = "assistant_job";
+pub const DAEMON_FEATURE_CODEX: &str = "codex";
 pub const DAEMON_FEATURE_MEMORY: &str = "memory";
 pub const DAEMON_FEATURE_MESSAGE_ATTACHMENTS: &str = "message_attachments";
 pub const DAEMON_FEATURE_PAGES: &str = "pages";

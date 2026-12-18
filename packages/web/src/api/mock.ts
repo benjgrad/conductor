@@ -21,7 +21,9 @@ import {
   CreateInviteRequestSchema,
   CreateTicketRequestSchema,
   UpdateTicketRequestSchema,
+  SetAgentRuntimeRequestSchema,
   SetSkipPermissionsRequestSchema,
+  type AgentRuntime,
   effectiveSkipPermissions,
   ReorderQueueRequestSchema,
   BOARD_COLUMN_PAGE_MAX,
@@ -274,6 +276,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
   const permissions = new Map<string, PermissionRequestDto[]>();
   // ADR-0039: each ticket's skip-permissions setting (absent ≡ null, the machine's default).
   const skipPermissions = new Map<string, boolean | null>();
+  const agentRuntimes = new Map<string, AgentRuntime | null>();
   const log: BoardSseEvent[] = [];
   const boardSubs = new Set<StreamHandlers<BoardSseEvent>>();
   const outputSubs = new Map<string, Set<StreamHandlers<OutputChunk>>>();
@@ -996,6 +999,8 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
       proposals: proposalsOf(card),
       attachments: attachmentsOf(ticketId),
       skip_permissions: skipPermissions.get(ticketId) ?? null,
+      agent_runtime: agentRuntimes.get(ticketId) ?? null,
+      session_agent_runtime: null,
       machine_skip_permissions_default: machineSkipDefault(card.machine_id),
     });
   }
@@ -1475,6 +1480,16 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
           });
           syncPermissionCard(card.session_id);
         }
+        return ticketDetail(ticketId);
+      }),
+
+    // ADR-0051: like the route, any column.
+    setAgentRuntime: (ticketId, raw) =>
+      reply((): TicketDetail => {
+        const parsed = SetAgentRuntimeRequestSchema.safeParse(raw);
+        if (!parsed.success) throw new ApiRequestError(400, 'bad_request', parsed.error.message);
+        ticketOf(ticketId);
+        agentRuntimes.set(ticketId, parsed.data.agent_runtime);
         return ticketDetail(ticketId);
       }),
 
@@ -2504,7 +2519,13 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         if (!m) throw new ApiRequestError(404, 'not_found', `machine ${machineId} not found`);
         const parsed = UpdateMachineRequestSchema.safeParse(raw);
         if (!parsed.success) throw badRequest(parsed.error.message);
-        const { name, repo_allow, repo_exclusive, skip_permissions_default } = parsed.data;
+        const {
+          name,
+          repo_allow,
+          repo_exclusive,
+          skip_permissions_default,
+          agent_runtime_default,
+        } = parsed.data;
         if (repo_exclusive !== undefined) {
           for (const o of machines.values()) {
             if (o.id === machineId || o.revoked_at !== null) continue;
@@ -2522,6 +2543,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         }
         if (name !== undefined) m.name = name;
         if (repo_allow !== undefined) m.repo_allow = repo_allow;
+        if (agent_runtime_default !== undefined) m.agent_runtime_default = agent_runtime_default;
         if (skip_permissions_default !== undefined) {
           m.skip_permissions_default = skip_permissions_default;
         }

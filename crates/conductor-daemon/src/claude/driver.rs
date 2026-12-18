@@ -40,9 +40,64 @@ pub use conductor_protocol::tool_policy::ToolPolicy;
 /// `start_session.permission_mode` takes).
 pub const SKIP_PERMISSION_MODE: &str = "bypassPermissions";
 
+/// ADR-0051: the agent CLI a session runs on (`start_session.agent_runtime`, absent = Claude).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum AgentRuntime {
+    #[default]
+    Claude,
+    Codex,
+}
+
+impl AgentRuntime {
+    /// The wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AgentRuntime::Claude => "claude",
+            AgentRuntime::Codex => "codex",
+        }
+    }
+
+    /// Every runtime, in preference order.
+    pub const ALL: [AgentRuntime; 2] = [AgentRuntime::Claude, AgentRuntime::Codex];
+}
+
+/// ADR-0051: a usage window's state (`AgentUsageWindow.status`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageStatus {
+    Allowed,
+    Warning,
+    Rejected,
+    Unknown,
+}
+
+impl UsageStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UsageStatus::Allowed => "allowed",
+            UsageStatus::Warning => "warning",
+            UsageStatus::Rejected => "rejected",
+            UsageStatus::Unknown => "unknown",
+        }
+    }
+}
+
+/// ADR-0051: one subscription rate-limit window as the agent CLI reported it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UsageWindow {
+    /// `five_hour`, `seven_day`, `<n>m`, … (free text).
+    pub window: String,
+    /// 0-100 (may exceed 100); None = not reported.
+    pub used_percent: Option<f64>,
+    pub status: UsageStatus,
+    /// ISO 8601 (`toISOString()`); None = unknown.
+    pub resets_at: Option<String>,
+}
+
 /// `DriverStartOptions`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DriverStartOptions {
+    /// ADR-0051: the runtime the daemon picked the driver for (informational for a driver).
+    pub runtime: AgentRuntime,
     /// The session worktree.
     pub cwd: PathBuf,
     /// The first user message (the answer, when resuming after ask_user).
@@ -141,6 +196,7 @@ impl DriverStartOptions {
         resume: bool,
     ) -> Self {
         DriverStartOptions {
+            runtime: AgentRuntime::Claude,
             cwd: cwd.into(),
             prompt: prompt.into(),
             tools,
@@ -251,6 +307,14 @@ pub enum DriverEvent {
     BackgroundTasks {
         running: u32,
     },
+    /// ADR-0051: the CLI reported its subscription usage. `windows` update the machine's usage
+    /// (merged by name; empty = no update). `rejected`: requests are refused now (the turn that is
+    /// running, or the next, fails on the limit), until `resets_at` when known.
+    RateLimit {
+        windows: Vec<UsageWindow>,
+        rejected: bool,
+        resets_at: Option<String>,
+    },
     /// ADR-0050: the Claude account hit a usage limit (a time window), from a `rate_limit_event`
     /// whose status is `rejected` or an error result whose text says so. `resets_at_s`: when the
     /// window resets (unix seconds), None when the CLI didn't say. Comes before the turn's
@@ -278,6 +342,7 @@ impl DriverEvent {
             DriverEvent::TurnEnd { .. } => "turn_end",
             DriverEvent::Spend { .. } => "spend",
             DriverEvent::BackgroundTasks { .. } => "background_tasks",
+            DriverEvent::RateLimit { .. } => "rate_limit",
             DriverEvent::UsageLimited { .. } => "usage_limited",
             DriverEvent::Exit { .. } => "exit",
         }

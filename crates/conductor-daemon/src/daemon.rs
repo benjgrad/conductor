@@ -36,14 +36,14 @@ use conductor_protocol::StartSessionPayloadAttachmentsItem as AttachmentRef;
 use conductor_protocol::tool_policy::{forces_dont_ask, resolve_tool_policy};
 use conductor_protocol::{
     AssistantJobPayload, DAEMON_AUTH_HEADER, DAEMON_FEATURE_AGENT_ATTACHMENTS,
-    DAEMON_FEATURE_ASSISTANT_JOB, DAEMON_FEATURE_MEMORY, DAEMON_FEATURE_MESSAGE_ATTACHMENTS,
-    DAEMON_FEATURE_PAGES, DAEMON_FEATURE_PERMISSION_MODE, DAEMON_FEATURE_RUN_GATE,
-    DAEMON_FEATURE_TICKET_ATTACHMENTS, DAEMON_FEATURE_TRIAGE, DaemonToOrchestrator,
-    EvaluateConditionsArgs, KillPayload, NO_CONVERSATION_REASON, NO_OUTCOME_OUTPUT_CHARS,
-    OrchestratorToDaemon, PROTOCOL_VERSION, PermissionDecisionPayload, RunActionPayload,
-    RunActionPayloadAction, RunCmdPayload, STDERR_TAIL_CHARS, STDERR_TAIL_LINES, SendInputPayload,
-    SendMessagePayload, SessionEventPayload, StartSessionPayload, TranscriptPayload,
-    WorktreeStatusPayloadSessionsItem, auth::daemon_auth_header_value,
+    DAEMON_FEATURE_ASSISTANT_JOB, DAEMON_FEATURE_CODEX, DAEMON_FEATURE_MEMORY,
+    DAEMON_FEATURE_MESSAGE_ATTACHMENTS, DAEMON_FEATURE_PAGES, DAEMON_FEATURE_PERMISSION_MODE,
+    DAEMON_FEATURE_RUN_GATE, DAEMON_FEATURE_TICKET_ATTACHMENTS, DAEMON_FEATURE_TRIAGE,
+    DaemonToOrchestrator, EvaluateConditionsArgs, KillPayload, NO_CONVERSATION_REASON,
+    NO_OUTCOME_OUTPUT_CHARS, OrchestratorToDaemon, PROTOCOL_VERSION, PermissionDecisionPayload,
+    RunActionPayload, RunActionPayloadAction, RunCmdPayload, STDERR_TAIL_CHARS, STDERR_TAIL_LINES,
+    SendInputPayload, SendMessagePayload, SessionEventPayload, StartSessionPayload,
+    TranscriptPayload, WorktreeStatusPayloadSessionsItem, auth::daemon_auth_header_value,
 };
 
 /// 06 §Attachments (chat): a message's attachment refs as the ones a start carries (the same
@@ -75,8 +75,8 @@ use crate::actions::worktree_setup::{
     self as wsetup, COREPACK_ENV, Plan as SetupPlan, WORKTREE_SETUP_TIMEOUT,
 };
 use crate::claude::driver::{
-    ClaudeDriver, DriverEvent, DriverSession, DriverStartOptions, ListenerId, OutputStream,
-    PermissionDecision, PermissionResolution, SKIP_PERMISSION_MODE,
+    AgentRuntime, ClaudeDriver, DriverEvent, DriverSession, DriverStartOptions, ListenerId,
+    OutputStream, PermissionDecision, PermissionResolution, SKIP_PERMISSION_MODE,
 };
 use crate::claude::oneshot::{
     AssistantJobRunner, AssistantJobRunnerOptions, read_session_transcript,
@@ -94,7 +94,9 @@ use crate::inventory::report::{
     InventoryReporter, InventoryScan, ONCE_LOG_CAP, RESCAN_POLL, ScanExtras, ScanFn,
     inventory_payload, once_log, scan_inventory_with, watch_rescan_trigger,
 };
-use crate::orphan::{ProcFacts, ProcInfo, StoredAgent, check_ours, read_proc_info};
+use crate::orphan::{
+    ProcFacts, ProcInfo, StoredAgent, check_ours, check_ours_codex_for, read_proc_info,
+};
 use crate::phase::Phase;
 use crate::platform::{self, Liveness, Platform, Signal, machine, mkdir_private, pid_liveness};
 use crate::ports::{PortPool, port_env};
@@ -103,6 +105,7 @@ use crate::store::{
 };
 use crate::sysinfo::{SysInfo, live_sysinfo};
 use crate::system_prompt::build_append_system_prompt;
+use crate::usage::UsageTracker;
 use crate::workspace::{EnsureWorktree, Workspace, WorkspaceOptions, inventory_digest};
 use crate::ws_client::{ReconnectingWs, WsClientOptions, WsHandlers};
 
@@ -190,6 +193,15 @@ pub struct DaemonOptions {
     /// Test seam: the delay from the first `registered` to the first cleanup pass (default
     /// [`CLEANUP_FIRST_DELAY_MS`]).
     pub cleanup_first_delay_ms: Option<u64>,
+    /// ADR-0051: the Codex driver, when Codex is installed (macOS / Linux). None: this daemon
+    /// runs Claude only and doesn't advertise DAEMON_FEATURE_CODEX.
+    pub codex_driver: Option<Arc<dyn ClaudeDriver>>,
+    /// ADR-0051: the Codex executable (the orphan sweep's Codex rule). Default
+    /// $CONDUCTOR_CODEX_BIN, else `codex`.
+    pub codex_bin: Option<String>,
+    /// ADR-0051: is Codex thread `id` resumable here? Default: its rollout file is in
+    /// `$CODEX_HOME/sessions` (`codex::has_thread`).
+    pub codex_has_thread: Option<HasConversation>,
 }
 
 impl DaemonOptions {
@@ -215,6 +227,9 @@ impl DaemonOptions {
             update_max_drain_ms: None,
             update_trial_register_ms: None,
             cleanup_first_delay_ms: None,
+            codex_driver: None,
+            codex_bin: None,
+            codex_has_thread: None,
         }
     }
 }
@@ -251,6 +266,10 @@ struct AgentProc {
     command_id: Uuid,
     fencing_token: i64,
     claude_session_id: String,
+    /// ADR-0051: the runtime it runs on.
+    runtime: AgentRuntime,
+    /// ADR-0009: a requirements reviewer (its conversation is not the session's).
+    review: bool,
     session: Arc<dyn DriverSession>,
     listener: Option<ListenerId>,
     completed: bool,
@@ -439,6 +458,12 @@ struct Core {
     store: Arc<Mutex<DaemonStore>>,
     workspace: Arc<Workspace>,
     driver: Arc<dyn ClaudeDriver>,
+    /// ADR-0051: the Codex driver (None: Codex not installed).
+    codex_driver: Option<Arc<dyn ClaudeDriver>>,
+    codex_bin: String,
+    codex_has_thread: HasConversation,
+    /// ADR-0051: the runtimes' usage, from their sessions (heartbeat `agent_usage`).
+    usage: UsageTracker,
     create_runner: RunnerFactory,
     sysinfo: SysInfo,
     claude_code_version: Option<String>,
@@ -624,6 +649,14 @@ pub fn append_tail(prev: &str, chunk: &str) -> String {
     };
     let kept = lines[lines.len().saturating_sub(keep)..].join("\n");
     js_tail_utf16(&kept, STDERR_TAIL_CHARS).to_string()
+}
+
+/// ADR-0051: the runtime a start_session runs on (absent = Claude).
+fn runtime_of(p: &StartSessionPayload) -> AgentRuntime {
+    match p.agent_runtime.map(|r| r.to_string()).as_deref() {
+        Some("codex") => AgentRuntime::Codex,
+        _ => AgentRuntime::Claude,
+    }
 }
 
 fn same_worktree(a: &Path, b: &Path) -> bool {
@@ -842,6 +875,12 @@ impl Core {
                 DAEMON_FEATURE_MEMORY,
             ],
         });
+        // ADR-0051: Codex is installed, so it runs `agent_runtime: codex` sessions.
+        if self.codex_driver.is_some()
+            && let Some(f) = payload["features"].as_array_mut()
+        {
+            f.push(json!(DAEMON_FEATURE_CODEX));
+        }
         // Local mode keeps M1's `enrollment_token: null`; an enrolled daemon authenticates on the
         // upgrade instead (10-contracts §Machines protocol v2).
         if c.credential.is_none() {
@@ -1185,6 +1224,10 @@ impl Core {
             disk["last_cleanup"] = r.clone();
         }
         payload["disk"] = disk;
+        // ADR-0051: what the runtimes last reported about their usage.
+        if let Some(u) = self.usage.heartbeat_json() {
+            payload["agent_usage"] = u;
+        }
         if low
             && !st.cleanup.running
             && st
@@ -1715,8 +1758,13 @@ impl Core {
         }
         // A resume whose conversation isn't here (it ran on another machine): `claude --resume`
         // would exit 1. Refuse; apply forgets the id and the re-claim starts a fresh one.
+        let has = if runtime_of(p) == AgentRuntime::Codex {
+            &self.codex_has_thread
+        } else {
+            &self.has_conversation
+        };
         if let Some(resume_id) = &p.resume_claude_session_id
-            && !(self.has_conversation)(worktree, resume_id)
+            && !has(worktree, resume_id)
         {
             self.log(&format!(
                 "session {sid}: refusing start {} ({NO_CONVERSATION_REASON}: Claude conversation {resume_id} is not on this machine)",
@@ -1742,6 +1790,7 @@ impl Core {
             pid: None,
             claude_session_id: None,
             started_at: None,
+            runtime: None,
         };
         let s = PersistedSession {
             ticket_id: p.ticket_id.to_string(),
@@ -1828,6 +1877,15 @@ impl Core {
         let append =
             build_append_system_prompt(self.workspace.read_claude_md(&worktree).as_deref());
         let resume = p.resume_claude_session_id.is_some();
+        // ADR-0051: the runtime the orchestrator routed this conversation to.
+        let runtime = runtime_of(p);
+        let driver = match runtime {
+            AgentRuntime::Claude => self.driver.clone(),
+            AgentRuntime::Codex => self
+                .codex_driver
+                .clone()
+                .ok_or("codex is not installed on this machine")?,
+        };
         let claude_session_id = p
             .resume_claude_session_id
             .clone()
@@ -1884,6 +1942,7 @@ impl Core {
             claude_session_id.clone(),
             resume,
         );
+        opts.runtime = runtime;
         opts.env = env;
         opts.append_system_prompt = Some(append);
         opts.model = p.model.clone();
@@ -1936,7 +1995,7 @@ impl Core {
         // reviewer, which keeps dontAsk).
         opts.skip_permissions =
             !review && p.permission_mode.as_deref() == Some(SKIP_PERMISSION_MODE);
-        let session = self.driver.start(opts).map_err(|e| e.to_string())?;
+        let session = driver.start(opts).map_err(|e| e.to_string())?;
         let aid = st.next();
         // The listener only queues: a driver may call it inside `on` (the CLI driver hands the
         // first listener its backlog there), and this section holds the state lock. One task per
@@ -1970,6 +2029,8 @@ impl Core {
                 command_id: p.command_id,
                 fencing_token: token,
                 claude_session_id: claude_session_id.clone(),
+                runtime,
+                review,
                 session: session.clone(),
                 listener: Some(listener),
                 completed: false,
@@ -2017,11 +2078,15 @@ impl Core {
                     pid: None,
                     claude_session_id: None,
                     started_at: None,
+                    runtime: None,
                 };
                 if let (Some(pid), Some(info)) = (pid, info) {
                     rec.pid = Some(pid);
                     rec.claude_session_id = Some(claude_session_id.clone());
                     rec.started_at = Some(info.started_at_ms);
+                    // ADR-0051: the sweep's Codex rule (no session id in its argv).
+                    rec.runtime =
+                        (runtime == AgentRuntime::Codex).then(|| runtime.as_str().to_string());
                 }
                 let _ = store.put_session(
                     &sid.to_string(),
@@ -2117,11 +2182,48 @@ impl Core {
         let token = a.fencing_token;
         match ev {
             DriverEvent::ClaudeSessionId { id } => {
+                // ADR-0051: a Codex thread id is the server's, not the one pre-assigned at spawn:
+                // keep it (spend, the store's resume id) when it differs.
+                let runtime = a.runtime;
+                if *id != a.claude_session_id {
+                    a.claude_session_id = id.clone();
+                    let review = a.review;
+                    let command_id = a.command_id.to_string();
+                    let mut store = self.store();
+                    if let Some(mut s) = store.session(&sid.to_string()).cloned() {
+                        if !review {
+                            s.claude_session_id = Some(id.clone());
+                        }
+                        if let Some(Some(rec)) = s.agent.as_mut()
+                            && rec.command_id == command_id
+                            && rec.claude_session_id.is_some()
+                        {
+                            rec.claude_session_id = Some(id.clone());
+                        }
+                        let _ = store.put_session(&sid.to_string(), s);
+                    }
+                }
                 self.emit(
                     st,
                     sid,
                     token,
-                    json!({ "kind": "claude_session_id", "data": { "id": id } }),
+                    json!({
+                        "kind": "claude_session_id",
+                        "data": { "id": id, "runtime": runtime.as_str() },
+                    }),
+                );
+            }
+            DriverEvent::RateLimit {
+                windows,
+                rejected,
+                resets_at,
+            } => {
+                self.usage.observe(
+                    a.runtime,
+                    windows,
+                    *rejected,
+                    resets_at.as_deref(),
+                    SystemTime::now(),
                 );
             }
             DriverEvent::Output { stream, text } => {
@@ -2287,7 +2389,7 @@ impl Core {
                 } else if a.usage_limited {
                     // ADR-0050: the turn failed on the usage limit. A nudge would fail the same
                     // way; the engine pauses the session (and kills this process) instead.
-                    let text = "conductor: turn ended on the Claude usage limit; not nudging";
+                    let text = "conductor: turn ended on the usage limit; not nudging";
                     self.send_output(st, sid, token, "debug", text);
                 } else if a.background_tasks > 0 {
                     // ADR-0035: the agent left jobs running and ended its turn to wait for them.
@@ -2318,9 +2420,24 @@ impl Core {
                 let resets_at = resets_at_s.and_then(|s| u64::try_from(s).ok()).map(|s| {
                     crate::claude::outcome_server::iso_string(UNIX_EPOCH + Duration::from_secs(s))
                 });
+                // ADR-0051: which runtime hit it, and the others this daemon can run (the
+                // engine restarts the state on one instead of pausing).
+                let runtime = a.runtime;
+                let installed =
+                    |r: AgentRuntime| r == AgentRuntime::Claude || self.codex_driver.is_some();
+                let alternatives: Vec<&str> = self
+                    .usage
+                    .alternatives(runtime, installed, SystemTime::now())
+                    .into_iter()
+                    .map(AgentRuntime::as_str)
+                    .collect();
+                let label = match runtime {
+                    AgentRuntime::Claude => "Claude",
+                    AgentRuntime::Codex => "Codex",
+                };
                 let text = match &resets_at {
-                    Some(t) => format!("conductor: Claude usage limit reached; it resets at {t}"),
-                    None => "conductor: Claude usage limit reached; reset time unknown".to_string(),
+                    Some(t) => format!("conductor: {label} usage limit reached; it resets at {t}"),
+                    None => format!("conductor: {label} usage limit reached; reset time unknown"),
                 };
                 self.send_output(st, sid, token, "debug", &text);
                 self.emit(
@@ -2331,6 +2448,8 @@ impl Core {
                         "resets_at": resets_at,
                         "limit_type": limit_type,
                         "message": message,
+                        "runtime": runtime.as_str(),
+                        "alternatives": alternatives,
                     } }),
                 );
             }
@@ -3502,10 +3621,20 @@ impl Core {
         let check = {
             let proc_info = self.proc_info.clone();
             let bin = self.claude_bin.clone();
+            let codex_bin = self.codex_bin.clone();
             let agent = agent.clone();
             move || -> Result<(), &'static str> {
                 let info = proc_info(pid);
                 let facts = info.as_ref().map(ProcFacts::from);
+                // ADR-0051: a `codex app-server`: pid, start time and argv (no id in its argv).
+                if agent.runtime.as_deref() == Some("codex") {
+                    return check_ours_codex_for(
+                        facts.as_ref(),
+                        agent.started_at,
+                        &codex_bin,
+                        Platform::current(),
+                    );
+                }
                 check_ours(
                     facts.as_ref(),
                     &StoredAgent {
@@ -3955,6 +4084,11 @@ impl Daemon {
                 })
             }
         };
+        let codex_bin = o.codex_bin.unwrap_or_else(crate::codex::default_codex_bin);
+        let codex_has_thread = o.codex_has_thread.unwrap_or_else(|| {
+            let home = crate::codex::codex_home(&env);
+            Arc::new(move |_: &Path, id: &str| crate::codex::has_thread(&home, id))
+        });
         let has_conversation = o.has_conversation.unwrap_or_else(|| {
             let dir = claude_dir.clone();
             Arc::new(move |cwd: &Path, id: &str| has_transcript_in_cwd(&dir, cwd, id))
@@ -4008,6 +4142,10 @@ impl Daemon {
                 store: store.clone(),
                 workspace,
                 driver: o.driver,
+                codex_driver: o.codex_driver,
+                codex_bin,
+                codex_has_thread,
+                usage: UsageTracker::default(),
                 create_runner,
                 sysinfo,
                 claude_code_version: o.claude_code_version,

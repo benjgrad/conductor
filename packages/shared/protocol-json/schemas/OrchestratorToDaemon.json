@@ -834,6 +834,13 @@
               "type": "null"
             }
           ]
+        },
+        "agent_runtime": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ]
         }
       },
       "required": [

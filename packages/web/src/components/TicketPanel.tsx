@@ -21,6 +21,7 @@ import { splitAttachments, splitHumanByOrigin } from './attachment-groups.js';
 import { ago, TICKET_KIND_LABELS } from './format.js';
 import { Markdown } from './markdown.js';
 import { SkipPermissionsSection } from './SkipPermissions.js';
+import { AgentRuntimeSection } from './AgentRuntime.js';
 import { TicketEditor } from './TicketEditor.js';
 import { useWorkflowBases } from './useWorkflowBases.js';
 import { basesAvailable, webWorkflowFeatures } from '../workflow/features.js';
@@ -235,6 +236,7 @@ function TicketView({
       )}
       <TicketAttachmentSections api={api} ticket={ticket} />
       {!finished && <SkipPermissionsSection api={api} ticket={ticket} onChanged={onChanged} />}
+      {!finished && <AgentRuntimeSection api={api} ticket={ticket} onChanged={onChanged} />}
     </>
   );
 }
@@ -546,7 +548,12 @@ export function TicketSkipPermissions({
 }) {
   const { ticket, setTicket } = useTicket(api, ticketId, version);
   if (ticket === null) return null;
-  return <SkipPermissionsSection api={api} ticket={ticket} onChanged={setTicket} />;
+  return (
+    <>
+      <SkipPermissionsSection api={api} ticket={ticket} onChanged={setTicket} />
+      <AgentRuntimeSection api={api} ticket={ticket} onChanged={setTicket} />
+    </>
+  );
 }
 
 /**

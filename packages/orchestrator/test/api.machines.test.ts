@@ -430,6 +430,40 @@ describe('list, detail, rename, revoke', () => {
     expect((await patch({ skip_permissions_default: true }, b)).status).toBe(404);
   });
 
+  it('ADR-0051: PATCH sets the agent default; runtimes follow the features; usage is shown', async () => {
+    const id = await enrollFor(a);
+    const patch = (body: unknown, who = a) =>
+      api.send('PATCH', API_PATHS.machine(id), { ...as(who), body });
+    const get = async () =>
+      MachineDetailSchema.parse((await api.send('GET', API_PATHS.machine(id), as(a))).json);
+    expect(await get()).toMatchObject({
+      agent_runtime_default: 'auto',
+      agent_runtimes: ['claude'],
+      agent_usage: null,
+    });
+    const set = await patch({ agent_runtime_default: 'codex' });
+    expect(set.status).toBe(200);
+    expect(MachineRowSchema.parse(set.json).agent_runtime_default).toBe('codex');
+    const usage = [
+      {
+        runtime: 'claude',
+        windows: [{ window: 'five_hour', used_percent: 93, status: 'warning', resets_at: null }],
+        observed_at: '2026-12-15T12:00:00.000Z',
+      },
+    ];
+    await db.pool.query("UPDATE machine SET features = '{codex}', agent_usage = $2 WHERE id = $1", [
+      id,
+      JSON.stringify(usage),
+    ]);
+    expect(await get()).toMatchObject({
+      agent_runtime_default: 'codex',
+      agent_runtimes: ['claude', 'codex'],
+      agent_usage: usage,
+    });
+    expect((await patch({ agent_runtime_default: 'gpt' })).status).toBe(400);
+    expect((await patch({ agent_runtime_default: 'auto' }, b)).status).toBe(404);
+  });
+
   it('PATCH: an exclusive pattern another machine holds is 409; a revoked one’s is free', async () => {
     const laptop = await enrollFor(a);
     const mac = await enrollFor(a);

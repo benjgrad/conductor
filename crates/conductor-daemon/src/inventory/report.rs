@@ -56,6 +56,7 @@ pub fn cap_string(c: &Capability) -> String {
             serde_json::to_string(&("agent", name.as_str(), repo.as_deref()))
         }
         Capability::Claude { version } => serde_json::to_string(&("claude", version.as_str())),
+        Capability::Codex { version } => serde_json::to_string(&("codex", version.as_str())),
     };
     s.expect("strings serialise")
 }
@@ -201,6 +202,12 @@ pub async fn scan_inventory_with(
     caps_opts.claude_bin = platform::spawn::env_get(env, "CONDUCTOR_CLAUDE_BIN")
         .unwrap_or("claude")
         .to_string();
+    // ADR-0051: Codex sessions run on macOS and Linux only.
+    caps_opts.codex_bin = (!platform::Platform::current().is_windows()).then(|| {
+        platform::spawn::env_get(env, crate::codex::CODEX_BIN_ENV)
+            .unwrap_or("codex")
+            .to_string()
+    });
     caps_opts.repos = repos.clone();
     caps_opts.env = Some(env.to_vec());
     caps_opts.log = log;

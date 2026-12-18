@@ -130,9 +130,106 @@ pub fn check_ours_for(
     }
 }
 
+/// ADR-0051: is `info` the `codex app-server` process the daemon recorded? Codex has no argv the
+/// daemon can mark (its `-c` rejects unknown keys), so a process is ours only if its start time
+/// equals the recorded one, its argv is the configured Codex binary (or `node <…>/codex`, npm's
+/// launcher) and the next token is `app-server`. With the recorded pid that is the same proof as
+/// Claude's minus the id: a reused pid also has to start in the same second.
+pub fn check_ours_codex_for(
+    info: Option<&ProcFacts<'_>>,
+    started_at_ms: Option<i64>,
+    codex_bin: &str,
+    platform: Platform,
+) -> Result<(), &'static str> {
+    let Some(started) = started_at_ms else {
+        return Err("no recorded start time");
+    };
+    let Some(info) = info else {
+        return Err("cannot read process info");
+    };
+    if info.started_at_ms != started {
+        return Err("start time differs (pid reused)");
+    }
+    let tokens: Vec<&str> = match info.argv {
+        Some(argv) => argv.iter().map(String::as_str).collect(),
+        None => info.command.split_whitespace().collect(),
+    };
+    let is_codex = |t: &str| {
+        same_executable(t, codex_bin, platform)
+            || exe_name(t, platform) == "codex"
+            || exe_name(t, platform) == exe_name(codex_bin, platform)
+    };
+    let at = match tokens.first() {
+        Some(t) if is_codex(t) => 1,
+        Some(t)
+            if is_interpreter(&exe_name(t, platform))
+                && tokens.get(1).is_some_and(|t| is_codex(t)) =>
+        {
+            2
+        }
+        _ => return Err("not the codex binary"),
+    };
+    if tokens.get(at) == Some(&"app-server") {
+        Ok(())
+    } else {
+        Err("argv is not `codex app-server`")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_ours_codex_cases() {
+        let t = |cmd: &'static str, at: i64| ProcFacts {
+            started_at_ms: at,
+            command: cmd,
+            argv: None,
+        };
+        let ok = |info: ProcFacts<'_>| {
+            check_ours_codex_for(Some(&info), Some(T), "codex", Platform::Posix)
+        };
+        assert_eq!(ok(t("codex app-server --listen stdio://", T)), Ok(()));
+        assert_eq!(ok(t("/usr/local/bin/codex app-server", T)), Ok(()));
+        assert_eq!(ok(t("node /opt/npm/bin/codex app-server", T)), Ok(()));
+        assert_eq!(
+            ok(t("codex app-server", T + 1000)),
+            Err("start time differs (pid reused)")
+        );
+        assert_eq!(
+            ok(t("codex exec hi", T)),
+            Err("argv is not `codex app-server`")
+        );
+        assert_eq!(ok(t("vim app-server", T)), Err("not the codex binary"));
+        assert_eq!(
+            ok(t("node server.js app-server", T)),
+            Err("not the codex binary")
+        );
+        assert_eq!(
+            check_ours_codex_for(
+                Some(&t("codex app-server", T)),
+                None,
+                "codex",
+                Platform::Posix
+            ),
+            Err("no recorded start time")
+        );
+        assert_eq!(
+            check_ours_codex_for(None, Some(T), "codex", Platform::Posix),
+            Err("cannot read process info")
+        );
+        // A configured path.
+        assert_eq!(
+            check_ours_codex_for(
+                Some(&t("/home/u/.local/bin/codex app-server", T)),
+                Some(T),
+                "/home/u/.local/bin/codex",
+                Platform::Posix
+            ),
+            Ok(())
+        );
+    }
 
     const ID: &str = "3c1f7a52-2b9e-4d61-8f04-6e5d4c3b2a19";
     /// Date.UTC(2026, 9, 27, 10, 11, 12)

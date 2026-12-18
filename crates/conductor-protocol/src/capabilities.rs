@@ -22,6 +22,7 @@ pub fn capability_key(c: &Capability) -> String {
         Capability::Skill { name, repo } => scoped("skill", name, repo.as_deref()),
         Capability::Agent { name, repo } => scoped("agent", name, repo.as_deref()),
         Capability::Claude { .. } => "claude".to_string(),
+        Capability::Codex { .. } => "codex".to_string(),
     }
 }
 

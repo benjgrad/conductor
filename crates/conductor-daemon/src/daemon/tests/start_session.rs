@@ -85,7 +85,7 @@ async fn creates_the_worktree_on_the_session_branch_spawns_the_driver_and_forwar
 
     assert_eq!(
         c.data("claude_session_id")[0],
-        json!({ "id": opts.claude_session_id })
+        json!({ "id": opts.claude_session_id, "runtime": "claude" })
     );
     assert_eq!(
         c.data("complete_state")[0],
@@ -537,6 +537,7 @@ async fn adr_0050_a_usage_limit_is_reported_once_and_the_turn_is_neither_nudged_
             "resets_at": "2026-12-16T20:00:00.000Z",
             "limit_type": "five_hour",
             "message": "Claude AI usage limit reached|1797451200",
+            "runtime": "claude",
         })
     );
     wait_ms(50).await;

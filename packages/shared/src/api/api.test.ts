@@ -134,6 +134,7 @@ describe('REST DTO defaults', () => {
       external_ref: null,
       size: null,
       backlog: false,
+      agent_runtime: null,
     });
   });
 

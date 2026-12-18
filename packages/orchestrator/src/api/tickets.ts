@@ -1,5 +1,7 @@
 import {
+  AgentRuntimeSchema,
   CONDUCTOR_WORKFLOW_ID,
+  type AgentRuntime,
   BACKLOG_COLUMN_ID,
   QUEUED_COLUMN_ID,
   ROUTINE_WORKFLOW_ID,
@@ -108,7 +110,19 @@ async function toDetail(
     // ADR-0039: the ticket's own setting, and the default of the machine its session runs on.
     skip_permissions: ticket.skip_permissions ?? null,
     machine_skip_permissions_default: await machineSkipDefault(q, session),
+    // ADR-0051.
+    agent_runtime: runtimeOrNull(ticket.agent_runtime),
+    session_agent_runtime:
+      session?.claude_session_id == null
+        ? null
+        : (runtimeOrNull(session.agent_runtime) ?? 'claude'),
   };
+}
+
+/** ADR-0051: a stored runtime, null when absent or unknown. */
+function runtimeOrNull(v: string | null | undefined): AgentRuntime | null {
+  const r = AgentRuntimeSchema.safeParse(v);
+  return r.success ? r.data : null;
 }
 
 /** ADR-0039: the session's machine's `skip_permissions_default`; null = no machine yet. */
@@ -462,6 +476,7 @@ async function insertNewTicket(
       base: body.base ?? null,
       // 06 §Backlog: a backlog ticket is never claimed until a person moves it to the queue.
       status: body.backlog ? 'backlog' : 'ready',
+      agent_runtime: body.agent_runtime,
     }))!;
     // 06 §Attachments: linked before the commit, so no claim sees the ticket without its files.
     await linkAttachments(tx, scope.account_id, row.id, body.attachment_ids ?? []);
@@ -532,6 +547,8 @@ export interface NewTicket {
   scheduled_for?: Date | null;
   /** 06 §Backlog: where it starts; absent ≡ `ready` (Queued). */
   status?: 'ready' | 'backlog';
+  /** ADR-0051: the runtime its agent conversations are pinned to; absent ≡ null (the machine's). */
+  agent_runtime?: AgentRuntime | null;
 }
 
 /**
@@ -542,7 +559,8 @@ export async function insertTicketRow(tx: Queryable, t: NewTicket): Promise<Tick
   const res = await tx.query<TicketRow>(
     'INSERT INTO ticket (external_ref, repo, title, body, workflow_id, required_tags, ' +
       'repo_allow_machines, priority, kind, account_id, schedule_id, scheduled_for, size, base, ' +
-      'status, model) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ' +
+      'status, model, agent_runtime) ' +
+      'VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) ' +
       'ON CONFLICT (schedule_id, scheduled_for) WHERE schedule_id IS NOT NULL DO NOTHING ' +
       'RETURNING *',
     [
@@ -562,6 +580,7 @@ export async function insertTicketRow(tx: Queryable, t: NewTicket): Promise<Tick
       t.base == null ? null : JSON.stringify(t.base),
       t.status ?? 'ready',
       t.model ?? null,
+      t.agent_runtime ?? null,
     ],
   );
   return res.rows[0] ?? null;

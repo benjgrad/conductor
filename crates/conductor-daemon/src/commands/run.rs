@@ -166,6 +166,26 @@ pub async fn claude_code_version(bin: &str, log: &(dyn Fn(&str) + Send + Sync)) 
     }
 }
 
+/// ADR-0051: `<codex> --version` → its version; None when Codex is missing, or on Windows
+/// (Codex sessions are macOS / Linux only).
+pub async fn codex_version(bin: &str) -> Option<String> {
+    if crate::platform::Platform::current().is_windows() {
+        return None;
+    }
+    let opts = CliOptions {
+        timeout: Some(Duration::from_millis(10_000)),
+        ..CliOptions::default()
+    };
+    match exec_file_cli(bin, &["--version".to_string()], opts).await {
+        Ok(out) if out.output.status.success() && !out.timed_out => {
+            crate::inventory::version::cli_version_from(&String::from_utf8_lossy(
+                &out.output.stdout,
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// Run the daemon until a signal stops it or the link fails for good; returns the exit code.
 /// Needs a tokio runtime.
 pub async fn run_daemon(env: &Env, mut deps: RunDeps) -> i32 {
@@ -199,9 +219,14 @@ pub async fn run_daemon(env: &Env, mut deps: RunDeps) -> i32 {
     };
     // ADR-0023: auto mode + prompts to the board need a CLI that has them; probed once per start.
     // Both run `claude`: at the same time, not one after the other.
-    let (prompts, version) = tokio::join!(
+    let codex_bin = env
+        .get(crate::codex::CODEX_BIN_ENV)
+        .cloned()
+        .unwrap_or_else(|| "codex".to_string());
+    let (prompts, version, codex) = tokio::join!(
         probe_permission_prompts(&claude_bin, &[]),
-        claude_code_version(&claude_bin, &*log)
+        claude_code_version(&claude_bin, &*log),
+        codex_version(&codex_bin)
     );
     if !prompts.supported {
         // TD-187: ADR-0023 asks for a machine alert; the alert frame has no kind for this yet.
@@ -219,12 +244,31 @@ pub async fn run_daemon(env: &Env, mut deps: RunDeps) -> i32 {
         permission_prompts: Some(prompts.supported),
         ..CliDriverOptions::new(outcome_server.clone())
     });
+    // ADR-0051: with Codex installed, sessions routed to it run `codex app-server`.
+    let codex_driver: Option<Arc<dyn crate::claude::driver::ClaudeDriver>> = match &codex {
+        Some(v) => {
+            log(&format!(
+                "codex {v} found: Codex sessions enabled ({codex_bin})"
+            ));
+            Some(Arc::new(crate::codex::driver::create_codex_driver(
+                crate::codex::driver::CodexDriverOptions {
+                    codex_bin: Some(codex_bin.clone()),
+                    kill_grace: Some(kill_grace),
+                    end_grace: Some(Duration::from_millis(config.end_grace_ms)),
+                    ..crate::codex::driver::CodexDriverOptions::new(outcome_server.clone())
+                },
+            )))
+        }
+        None => None,
+    };
     // The link can fail before the loop below runs: the channel keeps the code until then.
     let (fatal_tx, mut fatal_rx) = mpsc::unbounded_channel::<u16>();
     let (restart_tx, mut restart_rx) = mpsc::unbounded_channel::<()>();
     let daemon = match Daemon::new(DaemonOptions {
         claude_code_version: version,
         claude_bin: Some(claude_bin),
+        codex_driver,
+        codex_bin: Some(codex_bin),
         // The daemon's own lines go where `run`'s do (stderr, `[conductor-daemon] `, as TS).
         log: Some(log.clone()),
         scan_inventory: deps.scan_inventory.take(),

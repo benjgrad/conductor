@@ -6,6 +6,16 @@ import {
   type SessionStatus,
   type TicketStatus,
 } from '../domain.js';
+import {
+  AGENT_CONVERSATIONS_KEY,
+  AGENT_CONVERSATIONS_MAX,
+  AGENT_RUNTIME_AVOID_KEY,
+  AGENT_RUNTIME_LABELS,
+  RATE_LIMIT_AVOID_DEFAULT_MS,
+  RATE_LIMIT_SWITCHES_MAX,
+  type AgentRuntime,
+  type AgentRuntimeAvoid,
+} from '../agents/runtime.js';
 import { evaluateGuard } from '../workflow/guards.js';
 import { resolveMcpPolicy } from '../workflow/mcp.js';
 import { stateTitle } from '../workflow/conductor.js';
@@ -374,6 +384,7 @@ function handle(st: Step, e: EngineEvent): ApplyIgnoreReason | null {
     case 'session.started':
       return onStarted(st, e.command_id);
     case 'agent.claude_session_id':
+      rememberConversation(st, e.claude_session_id, e.runtime);
       // ADR-0020 §2: the QA's conversation is its own, never the worker's.
       if (isQaState(st.state)) {
         st.s.context = patchQa(st.s.context, { claude_session_id: e.claude_session_id });
@@ -938,6 +949,8 @@ function onUsageLimited(
 ): ApplyIgnoreReason | null {
   const s = st.s;
   if (s.status !== 'assigned' && s.status !== 'running') return 'wrong_status';
+  // ADR-0051: another runtime takes over when it can; else pause until the limit resets.
+  if (switchRuntime(st, e)) return null;
   const hits = (s.retry_counters[USAGE_LIMIT_COUNTER] ?? 0) + 1;
   s.retry_counters = { ...s.retry_counters, [USAGE_LIMIT_COUNTER]: hits };
   const resumeAt =
@@ -1225,6 +1238,82 @@ function exitHow(e: Extract<EngineEvent, { type: 'agent.exited' }>): string {
   const clipped =
     line.length > EXIT_STDERR_LINE_CHARS ? `${line.slice(0, EXIT_STDERR_LINE_CHARS - 1)}…` : line;
   return `${how}: ${clipped}`;
+}
+
+// ---------------------------------------------------------------- usage limits (ADR-0051)
+
+/** `retry_counters` key of the usage-limit switches in one visit of `state`. */
+function rateLimitCounterKey(state: string, visit: number): string {
+  return `rate_limit_switch:${state}:${visit}`;
+}
+
+/** The prompt section a usage-limit restart adds (render.ts `handoff`). */
+export function rateLimitHandoff(from: AgentRuntime, to: AgentRuntime): string {
+  return `This state was started by a ${AGENT_RUNTIME_LABELS[from]} agent that stopped at its usage limit; you are continuing it on ${AGENT_RUNTIME_LABELS[to]} in a fresh conversation. Check \`git status\` and \`git log\` in the worktree for what it already did, keep the useful work, and finish the state.`;
+}
+
+/**
+ * Remember conversation `id`'s runtime (`context.__agent_conversations`) so a resume keeps it.
+ * A Claude conversation is the default and is not recorded.
+ */
+function rememberConversation(st: Step, id: string, runtime: AgentRuntime | undefined): void {
+  if (runtime === undefined || runtime === 'claude') return;
+  const raw = st.s.context[AGENT_CONVERSATIONS_KEY];
+  const map =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? { ...(raw as Record<string, unknown>) }
+      : {};
+  delete map[id];
+  map[id] = runtime;
+  const keys = Object.keys(map);
+  for (const k of keys.slice(0, Math.max(0, keys.length - AGENT_CONVERSATIONS_MAX))) delete map[k];
+  st.s.context = { ...st.s.context, [AGENT_CONVERSATIONS_KEY]: map as JsonObject };
+}
+
+/**
+ * ADR-0051 §Reassign: the worker's turn failed on `runtime`'s usage limit. With an alternative
+ * runtime, fewer than RATE_LIMIT_SWITCHES_MAX switches in this visit, no gate step running and the
+ * worker's own conversation (not a QA or triage one): end the process, forget the conversation and
+ * start the state again as a fresh conversation (the full prompt plus a hand-off section), with the
+ * avoid marker steering routing (`chooseAgentRuntime`) to the alternative, and return true.
+ * Otherwise false: the caller pauses until the limit resets (ADR-0050).
+ */
+function switchRuntime(
+  st: Step,
+  e: Extract<EngineEvent, { type: 'agent.usage_limited' }>,
+): boolean {
+  const state = st.state;
+  const name = st.stateName;
+  const s = st.s;
+  if (state?.type !== 'agent' || name === null || s.step != null) return false;
+  if (!AGENT_ACTIVE.has(s.status) || s.machine_id === null) return false;
+  if (isQaState(state) || isTriageState(state)) return false;
+  const from: AgentRuntime = e.runtime ?? 'claude';
+  const to = (e.alternatives ?? []).find((r) => r !== from);
+  if (to === undefined) return false;
+  const key = rateLimitCounterKey(name, s.state_visits[name] ?? 1);
+  const taken = s.retry_counters[key] ?? 0;
+  if (taken >= RATE_LIMIT_SWITCHES_MAX) return false;
+  s.retry_counters = { ...s.retry_counters, [key]: taken + 1 };
+  releaseAgent(st, `${AGENT_RUNTIME_LABELS[from]} usage limit reached`);
+  const old = s.claude_session_id;
+  s.claude_session_id = null;
+  if (old !== null) conversationReset(st, old, 'rate_limited');
+  const until =
+    e.resets_at !== null && Date.parse(e.resets_at) > st.now.getTime()
+      ? new Date(Date.parse(e.resets_at)).toISOString()
+      : new Date(st.now.getTime() + RATE_LIMIT_AVOID_DEFAULT_MS).toISOString();
+  const avoid: AgentRuntimeAvoid = { runtime: from, until };
+  s.context = { ...s.context, [AGENT_RUNTIME_AVOID_KEY]: avoid };
+  const answer = s.pending_answer?.answer ?? null;
+  st.emit(
+    startSession(st, name, state, {
+      attachment: null,
+      answer,
+      handoff: rateLimitHandoff(from, to),
+    }),
+  );
+  return true;
 }
 
 /**
@@ -2245,6 +2334,7 @@ function handleStep(
     case 'agent.claude_session_id':
       // The reviewer's conversation, kept apart from the worker's (never resumed into it).
       if (r.phase !== 'review') return 'unexpected_event';
+      rememberConversation(st, e.claude_session_id, e.runtime);
       r.claude_session_id = e.claude_session_id;
       return null;
     case 'spend.reported':
@@ -4519,6 +4609,8 @@ function startSession(
     answer: string | null;
     verbatim?: boolean;
     feedback?: ReviewFeedback | null;
+    /** ADR-0051: a usage-limit restart's hand-off section (fresh conversations only). */
+    handoff?: string | null;
   },
 ): Extract<Effect, { type: 'start_session' }> {
   const resume = st.s.claude_session_id;
@@ -4542,6 +4634,7 @@ function startSession(
           feedback: p.feedback ?? null,
           sentBack: sentBackFor(st.def, st.s.context, name),
           transitions,
+          handoff: p.handoff ?? null,
         });
   return {
     type: 'start_session',

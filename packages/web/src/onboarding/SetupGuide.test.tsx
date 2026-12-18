@@ -395,6 +395,7 @@ describe('step 4, repos and capabilities (FR-5)', () => {
     skill: [],
     agent: [],
     claude: [{ name: 'claude', version: '2.1.0', authed: null, repo: null }],
+    codex: [],
   });
 
   it('lists the reported repos and checks; gh not signed in → a warning with the fix', async () => {

@@ -82,6 +82,7 @@ fn agent_of(pid: u32, claude_session_id: Option<&str>, started_at: Option<i64>) 
         pid: Some(pid),
         claude_session_id: claude_session_id.map(String::from),
         started_at,
+        runtime: None,
     }
 }
 

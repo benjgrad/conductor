@@ -109,7 +109,10 @@ export const SESSION_EVENT_FIXTURES: {
       port_range: { base: 41000, count: 10 },
     },
   },
-  claude_session_id: { kind: 'claude_session_id', data: { id: FIXTURE_IDS.claudeSession } },
+  claude_session_id: {
+    kind: 'claude_session_id',
+    data: { id: FIXTURE_IDS.claudeSession, runtime: 'claude' },
+  },
   complete_state: { kind: 'complete_state', data: { result: { summary: 'added endpoint' } } },
   ask_user: { kind: 'ask_user', data: { question: 'Which DB should I target?' } },
   exit: { kind: 'exit', data: { command_id: FIXTURE_IDS.command, code: 0, signal: null } },
@@ -150,6 +153,8 @@ export const SESSION_EVENT_FIXTURES: {
       resets_at: '2026-12-16T20:00:00.000Z',
       limit_type: 'five_hour',
       message: 'Claude AI usage limit reached|1797451200',
+      runtime: 'claude',
+      alternatives: ['codex'],
     },
   },
   action_result: {
@@ -260,6 +265,20 @@ export const DAEMON_FIXTURES: {
         low: false,
         last_cleanup: { at: TS, trigger: 'scheduled', removed: 12, kept: 3, freed_mb: 14_336 },
       },
+      agent_usage: [
+        {
+          runtime: 'claude',
+          windows: [
+            {
+              window: 'five_hour',
+              used_percent: 92,
+              status: 'warning',
+              resets_at: '2026-01-01T05:00:00.000Z',
+            },
+          ],
+          observed_at: TS,
+        },
+      ],
     },
   },
   inventory: {
@@ -446,6 +465,7 @@ export const ORCHESTRATOR_FIXTURES: {
       resume_claude_session_id: null,
       max_budget_usd: 2,
       env: {},
+      agent_runtime: 'codex',
     },
   },
   run_cmd: {

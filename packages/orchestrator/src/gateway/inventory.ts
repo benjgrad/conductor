@@ -40,7 +40,7 @@ function capabilityRows(caps: readonly Capability[]): CapabilityRow[] {
       byKey.set(key, {
         key,
         kind: c.kind,
-        name: 'name' in c ? c.name : 'claude',
+        name: 'name' in c ? c.name : c.kind,
         version: 'version' in c ? c.version : null,
         detail,
       });

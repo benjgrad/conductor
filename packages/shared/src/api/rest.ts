@@ -21,6 +21,7 @@ import {
   type TicketStatus,
 } from '../domain.js';
 import { StructuralChangeSchema } from '../advisor/proposal.js';
+import { AgentRuntimeSchema } from '../agents/runtime.js';
 import { machineLostMarkOf } from '../engine/machine-lost.js';
 import { pausedMarkOf } from '../engine/pause.js';
 import { watchRuntime } from '../engine/watch.js';
@@ -158,6 +159,7 @@ export const API_PATHS = {
    * Turning it on also allows the session's pending permission prompts.
    */
   ticketSkipPermissions: (id: string) => `/api/tickets/${id}/skip-permissions`,
+  ticketAgentRuntime: (id: string) => `/api/tickets/${id}/agent-runtime`,
   /**
    * POST the file's raw bytes (`application/octet-stream`, name in `x-conductor-filename`) →
    * 201 AttachmentDto, not linked to a ticket yet (06 §Attachments).
@@ -1625,6 +1627,12 @@ export const TicketDetailSchema = TicketDtoSchema.extend({
    * `effectiveSkipPermissions` combines the two.
    */
   machine_skip_permissions_default: z.boolean().nullable().optional(),
+  /**
+   * ADR-0051: the runtime the ticket is pinned to (null = the machine's default), and the runtime
+   * the latest session's current conversation runs on (null = none yet). Absent ≡ null.
+   */
+  agent_runtime: AgentRuntimeSchema.nullable().optional(),
+  session_agent_runtime: AgentRuntimeSchema.nullable().optional(),
 });
 export type TicketDetail = z.infer<typeof TicketDetailSchema>;
 
@@ -1636,6 +1644,16 @@ export const SetSkipPermissionsRequestSchema = z.object({
   skip_permissions: z.boolean().nullable(),
 });
 export type SetSkipPermissionsRequest = z.infer<typeof SetSkipPermissionsRequestSchema>;
+
+/**
+ * ADR-0051: PUT /api/tickets/:id/agent-runtime → TicketDetail. Pins the ticket's agent
+ * conversations to `claude` or `codex`, or `null` = the machine's default. Applies from the next
+ * fresh conversation; a resume keeps its conversation's runtime.
+ */
+export const SetAgentRuntimeRequestSchema = z.object({
+  agent_runtime: AgentRuntimeSchema.nullable(),
+});
+export type SetAgentRuntimeRequest = z.infer<typeof SetAgentRuntimeRequestSchema>;
 
 // ---------------------------------------------------------------- UXR-85: ticket search
 
@@ -2043,6 +2061,11 @@ export const CreateTicketRequestSchema = z.object({
    * a person moves it to the queue. Default false: Queued (`ready`).
    */
   backlog: z.boolean().default(false),
+  /**
+   * ADR-0051: pin the ticket's agent conversations to a runtime (`claude` | `codex`); null or
+   * absent = the machine's default.
+   */
+  agent_runtime: AgentRuntimeSchema.nullable().default(null),
 });
 export type CreateTicketRequest = z.input<typeof CreateTicketRequestSchema>;
 

@@ -7,7 +7,10 @@
 
 use serde_json::{Map, Value};
 
-use crate::claude::driver::{DriverEvent, OutputStream, Usage};
+use std::time::{Duration, SystemTime};
+
+use crate::claude::driver::{DriverEvent, OutputStream, Usage, UsageStatus, UsageWindow};
+use crate::claude::outcome_server::iso_string;
 
 /// One item parsed from a stdout line.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +142,60 @@ fn string_content(m: &Obj) -> Option<&str> {
     m.get("message")?.get("content")?.as_str()
 }
 
+/// Unix seconds (a JSON number) → ISO 8601, or None when absent / not a sane time.
+pub(crate) fn unix_iso(v: Option<&Value>) -> Option<String> {
+    let secs = v?.as_f64()?;
+    if !secs.is_finite() || secs <= 0.0 || secs > 1.0e11 {
+        return None;
+    }
+    Some(iso_string(
+        SystemTime::UNIX_EPOCH + Duration::from_secs_f64(secs),
+    ))
+}
+
+/// ADR-0051: a `rate_limit_event` → [`DriverEvent::RateLimit`]. `rate_limit_info.status` says
+/// whether requests are refused (`rejected`); `rateLimitType` names the window, `utilization`
+/// (0-1, may exceed 1) its use, `resetsAt` (unix seconds) its reset.
+fn rate_limit_event(m: &Obj) -> Option<DriverEvent> {
+    let info = m.get("rate_limit_info")?.as_object()?;
+    let status = info.get("status").and_then(Value::as_str).unwrap_or("");
+    let resets_at = unix_iso(info.get("resetsAt"));
+    let used_percent = info
+        .get("utilization")
+        .and_then(Value::as_f64)
+        .filter(|u| u.is_finite() && *u >= 0.0)
+        .map(|u| (u * 100.0).min(1000.0));
+    let window_status = match status {
+        "allowed" => UsageStatus::Allowed,
+        "allowed_warning" => UsageStatus::Warning,
+        "rejected" => UsageStatus::Rejected,
+        _ => UsageStatus::Unknown,
+    };
+    let windows = match info.get("rateLimitType").and_then(Value::as_str) {
+        Some(w) if !js_blank(w) => vec![UsageWindow {
+            window: w.chars().take(40).collect(),
+            used_percent,
+            status: window_status,
+            resets_at: resets_at.clone(),
+        }],
+        _ => Vec::new(),
+    };
+    // ADR-0050: an account that may go on in overage is not refused.
+    let overage = matches!(
+        info.get("overageStatus").and_then(Value::as_str),
+        Some("allowed" | "allowed_warning")
+    );
+    let rejected = status == "rejected" && !overage;
+    if windows.is_empty() && !rejected {
+        return None;
+    }
+    Some(DriverEvent::RateLimit {
+        windows,
+        rejected,
+        resets_at,
+    })
+}
+
 /// Parse one stdout line into zero or more items. Never panics.
 pub fn parse_stream_line(line: &str) -> Vec<ParsedLine> {
     if js_blank(line) {
@@ -238,9 +295,13 @@ pub fn parse_stream_line(line: &str) -> Vec<ParsedLine> {
             out
         }
 
-        // ADR-0050: kept as debug output; a rejected one is also a usage limit.
+        // ADR-0050: kept as debug output; a rejected one is also a usage limit. ADR-0051: its
+        // windows also update the machine's usage report.
         Some("rate_limit_event") => {
             let mut out = vec![debug(line)];
+            if let Some(e) = rate_limit_event(&m) {
+                out.push(ParsedLine::Event(e));
+            }
             if let Some(ev) = rate_limit_rejection(&m) {
                 out.push(ParsedLine::Event(ev));
             }
@@ -340,6 +401,57 @@ mod tests {
 
     fn ev(stream: OutputStream, text: &str) -> ParsedLine {
         output(stream, text.to_string())
+    }
+
+    #[test]
+    fn parses_a_rate_limit_event_into_a_usage_window() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1767243600,"rateLimitType":"five_hour","utilization":0.92,"surpassedThreshold":0.9},"uuid":"u","session_id":"s"}"#;
+        let got = parse_stream_line(line);
+        assert_eq!(got[0], debug(line));
+        assert_eq!(
+            got[1],
+            ParsedLine::Event(DriverEvent::RateLimit {
+                windows: vec![UsageWindow {
+                    window: "five_hour".into(),
+                    used_percent: Some(92.0),
+                    status: UsageStatus::Warning,
+                    resets_at: Some("2026-01-01T05:00:00.000Z".into()),
+                }],
+                rejected: false,
+                resets_at: Some("2026-01-01T05:00:00.000Z".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_rejected_rate_limit_event_says_requests_are_refused() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1767243600,"rateLimitType":"seven_day"}}"#;
+        let ParsedLine::Event(DriverEvent::RateLimit {
+            windows, rejected, ..
+        }) = &parse_stream_line(line)[1]
+        else {
+            panic!("no rate limit");
+        };
+        assert!(rejected);
+        assert_eq!(windows[0].status, UsageStatus::Rejected);
+        assert_eq!(windows[0].used_percent, None);
+    }
+
+    #[test]
+    fn a_malformed_rate_limit_event_is_only_debug_output() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":"nope"}"#;
+        assert_eq!(parse_stream_line(line), vec![debug(line)]);
+        let no_type = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#;
+        assert_eq!(parse_stream_line(no_type), vec![debug(no_type)]);
+        let rejected = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#;
+        assert_eq!(
+            parse_stream_line(rejected)[1],
+            ParsedLine::Event(DriverEvent::RateLimit {
+                windows: vec![],
+                rejected: true,
+                resets_at: None,
+            })
+        );
     }
 
     #[test]
@@ -492,6 +604,13 @@ mod tests {
 
     #[test]
     fn adr_0050_a_rejected_rate_limit_event_is_a_usage_limit_and_stays_debug_output() {
+        // ADR-0051's usage report (RateLimit) is checked on its own above.
+        let parse_stream_line = |l: &str| {
+            super::parse_stream_line(l)
+                .into_iter()
+                .filter(|p| !matches!(p, ParsedLine::Event(DriverEvent::RateLimit { .. })))
+                .collect::<Vec<_>>()
+        };
         let line = json!({"type":"rate_limit_event","rate_limit_info":{
             "status":"rejected","resetsAt":1_797_451_200,"rateLimitType":"five_hour"}})
         .to_string();

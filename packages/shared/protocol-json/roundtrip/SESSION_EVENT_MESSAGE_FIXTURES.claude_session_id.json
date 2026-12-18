@@ -3,7 +3,8 @@
   "msg_id": "00000000-0000-4000-8000-000000000002",
   "payload": {
     "data": {
-      "id": "3c1f7a52-2b9e-4d61-8f04-6e5d4c3b2a19"
+      "id": "3c1f7a52-2b9e-4d61-8f04-6e5d4c3b2a19",
+      "runtime": "claude"
     },
     "kind": "claude_session_id"
   },

@@ -98,6 +98,8 @@ describe('engineEventForSessionEvent', () => {
       resets_at: '2026-12-16T20:00:00.000Z',
       limit_type: 'five_hour',
       message: 'Claude AI usage limit reached|1797451200',
+      runtime: 'claude',
+      alternatives: ['codex'],
     });
   });
 });

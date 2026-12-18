@@ -567,4 +567,15 @@ describe('claimWork: a usage-limited machine (ADR-0050)', () => {
     );
     expect(await claimed(m)).toBe(t);
   });
+
+  it('ADR-0051: a machine that can run Codex keeps claiming while Claude is limited', async () => {
+    const scope = await newAccount(db.pool);
+    const m = await machine(scope, [repo('/src/c', 'github.com/org/c')]);
+    const t = await ticket(scope, 'github.com/org/c');
+    await db.pool.query(
+      "UPDATE machine SET usage_limited_until = now() + interval '1 hour', features = '{codex}' WHERE id = $1",
+      [m],
+    );
+    expect(await claimed(m)).toBe(t);
+  });
 });

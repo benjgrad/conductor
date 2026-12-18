@@ -1985,6 +1985,12 @@ impl Core {
             .clone()
             .filter(|_| !review)
             .map(|t| self.run_gate_hook(sid, token, t));
+        // 10-contracts §Set branch: a working agent may rename its branch when asked to.
+        opts.set_branch = opts
+            .attach
+            .clone()
+            .filter(|_| !review)
+            .map(|t| self.set_branch_hook(sid, t));
         // ADR-0039: skip permissions, for a working agent only (the driver ignores it for a
         // reviewer, which keeps dontAsk).
         opts.skip_permissions =
@@ -4313,6 +4319,7 @@ impl Daemon {
 }
 
 mod run_gate;
+mod set_branch;
 mod updating;
 
 #[cfg(test)]

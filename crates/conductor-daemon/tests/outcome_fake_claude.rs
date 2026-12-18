@@ -57,6 +57,7 @@ async fn fake_claude_completes_a_state_against_the_rust_server() {
             on_publish_page: None,
             on_save_memory: None,
             on_run_gate: None,
+            on_set_branch: None,
         },
         OutcomeRegisterOptions::default(),
     );

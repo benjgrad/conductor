@@ -6,7 +6,7 @@
 //!
 //! ADR-0023: a tool call that needs approval reaches a human as a permission prompt, so agents are
 //! told to attempt it rather than refuse in advance. ADR-0035 adds `## Long-running work` (ADR-0049: interrupts) and
-//! 06 §Attachments `## Screenshots and recordings`. `## Answering the human` (06 §Chat answers)
+//! 06 §Attachments `## Screenshots and recordings`, and 10-contracts §Set branch `## Branch name`. `## Answering the human` (06 §Chat answers)
 //! exists because agents announced answers "in chat" and then called complete_state first, so
 //! the answer (and its links) never reached the board. The TS daemon is deleted (MR-T18b); the first 9
 //! lines keep its line structure, and line 3 now tells the agent to ask instead of guessing.
@@ -28,7 +28,10 @@ The human reads only the plain-text messages you write between tool calls: they 
 A human can message you while you work, but a message only reaches you between tool calls. Run anything that may take more than a minute or two (test suites, builds, installs, dev servers) with Bash `run_in_background`, so you stay reachable. You may then end your turn: you are woken when the job finishes, and a message runs as a turn of its own, so answer it and end your turn again. Read the job's output file to check on it; stop jobs you no longer need with TaskStop. Finish or stop every background job before you call `ask_user` or `complete_state`. A human can also interrupt a command you run in the foreground: a message that starts with `[conductor: a human interrupted` means that tool call was stopped (background jobs keep running). Do what the message asks; rerun the stopped command with `run_in_background` only if it is still needed.\n\
 \n\
 ## Screenshots and recordings\n\
-If you capture screenshots, GIFs or screen recordings (for example before/after evidence of a UI change), or the human asks for images, save them in your worktree or the system temp directory and attach each one with the `attach_file` tool and a caption saying what it shows, before you call `complete_state`. A file you only save to disk is not visible to the human.";
+If you capture screenshots, GIFs or screen recordings (for example before/after evidence of a UI change), or the human asks for images, save them in your worktree or the system temp directory and attach each one with the `attach_file` tool and a caption saying what it shows, before you call `complete_state`. A file you only save to disk is not visible to the human.\n\
+\n\
+## Branch name\n\
+If the ticket or the human asks you to use a particular branch name, call the `set_branch` tool with exactly that name (if this step has it) before you commit or call `complete_state`: conductor pushes and opens the pull request from that branch. Otherwise keep the branch you were given, and never rename it with git yourself.";
 
 // TD-084: the untrusted CLAUDE.md is appended as plain text, with no untrusted-data framing.
 pub fn build_append_system_prompt(claude_md: Option<&str>) -> String {
@@ -91,6 +94,14 @@ mod tests {
     }
 
     #[test]
+    fn tells_the_agent_to_use_set_branch_for_a_named_branch() {
+        let s = CONDUCTOR_INSTRUCTIONS;
+        assert!(s.contains("\n\n## Branch name\n"));
+        assert!(s.contains("call the `set_branch` tool with exactly that name"));
+        assert!(s.contains("never rename it with git yourself"));
+    }
+
+    #[test]
     fn tells_the_agent_to_ask_instead_of_guessing() {
         let s = CONDUCTOR_INSTRUCTIONS;
         assert!(s.contains("If you need a decision or information from a human"));
@@ -110,9 +121,9 @@ mod tests {
     #[test]
     fn the_text_is_the_ts_text_byte_for_byte() {
         // The 9 lines of system-prompt.ts joined with \n (one of them empty), then 06 §Chat
-        // answers', ADR-0035's and 06 §Attachments' sections (each an empty line, its heading and
-        // one paragraph).
-        assert_eq!(CONDUCTOR_INSTRUCTIONS.split('\n').count(), 18);
+        // answers', ADR-0035's, 06 §Attachments' and 10-contracts §Set branch's sections (each an
+        // empty line, its heading and one paragraph).
+        assert_eq!(CONDUCTOR_INSTRUCTIONS.split('\n').count(), 21);
         assert!(
             CONDUCTOR_INSTRUCTIONS
                 .contains("Never push; later workflow steps do that.\n\n## Permissions\n")

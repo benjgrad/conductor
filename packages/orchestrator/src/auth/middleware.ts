@@ -20,7 +20,8 @@ import { SESSION_ABSOLUTE_MS, lookupSession } from './sessions.js';
 //   - password mode: the session cookie's user and account, or null. `/api/*` without a session
 //     is 401 `unauthorized`, except POST API_PATHS.machinesEnroll (token-authenticated) and GET
 //     API_PATHS.daemonAttachmentContent and POST API_PATHS.daemonSessionAttachments /
-//     daemonSessionPages / daemonSessionMemories / daemonSessionGate / daemonSessionGateResult
+//     daemonSessionPages / daemonSessionMemories / daemonSessionGate / daemonSessionGateResult /
+//     daemonSessionBranch
 //     (machine-credential-authenticated), and POST API_PATHS.githubWebhookDelivery (signed with the account's
 //     webhook secret, R11). `/p/:id` (ADR-0038) is outside
 //     /api and checks `request.auth` or its share token itself. `/auth/*`
@@ -92,6 +93,8 @@ const DAEMON_SESSION_MEMORIES = API_PATHS.daemonSessionMemories(':id');
 const DAEMON_SESSION_GATE = new Set([
   API_PATHS.daemonSessionGate(':id'),
   API_PATHS.daemonSessionGateResult(':id'),
+  // 10-contracts §Set branch: the agent's set_branch (machine credential too).
+  API_PATHS.daemonSessionBranch(':id'),
 ]);
 /** R11: a GitHub delivery, authenticated by the HMAC of its body (api/github-webhook.ts). */
 const GITHUB_WEBHOOK_DELIVERY = API_PATHS.githubWebhookDelivery(':id');

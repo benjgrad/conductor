@@ -39,6 +39,7 @@ mod run_action;
 mod run_cmd_kill;
 mod run_gate;
 mod send_message;
+mod set_branch;
 mod start_session;
 mod transitions;
 mod units;

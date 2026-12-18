@@ -36,7 +36,7 @@ use tokio::task::JoinHandle;
 use crate::claude::cli_driver::{
     DEFAULT_END_GRACE, DEFAULT_KILL_GRACE, StateEnvFilter, agent_env, attach_handler,
     attach_target, memory_handler, memory_target, publish_handler, publish_target,
-    run_gate_handler, take_utf8, trim_eol,
+    run_gate_handler, set_branch_handler, take_utf8, trim_eol,
 };
 use crate::claude::driver::{
     ClaudeDriver, DriverError, DriverEvent, DriverListener, DriverSession, DriverStartOptions,
@@ -1131,6 +1131,7 @@ fn handlers(shared: &Arc<Shared>, opts: &DriverStartOptions) -> OutcomeHandlers 
         on_publish_page: publish_target(opts).map(publish_handler),
         on_save_memory: memory_target(opts).map(memory_handler),
         on_run_gate: run_gate_handler(opts),
+        on_set_branch: set_branch_handler(opts),
     }
 }
 

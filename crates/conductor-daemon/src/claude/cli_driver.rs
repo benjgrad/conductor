@@ -1384,7 +1384,7 @@ pub(crate) fn run_gate_handler(opts: &DriverStartOptions) -> Option<RunGateHandl
 
 /// 10-contracts §Set branch: the session's `set_branch` handler: a working agent's, never a
 /// reviewer's, exactly when the outcome server lists the tool.
-fn set_branch_handler(opts: &DriverStartOptions) -> Option<SetBranchHandler> {
+pub(crate) fn set_branch_handler(opts: &DriverStartOptions) -> Option<SetBranchHandler> {
     opts.set_branch
         .as_ref()
         .filter(|_| !opts.review)

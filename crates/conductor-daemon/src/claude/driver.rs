@@ -291,6 +291,10 @@ pub enum DriverEvent {
         transition: Option<String>,
         reason: Option<String>,
     },
+    ReviewFailure {
+        kind: String,
+        reason: String,
+    },
     /// The process is now idle.
     TurnEnd {
         is_error: bool,
@@ -339,6 +343,7 @@ impl DriverEvent {
             DriverEvent::AskUser { .. } => "ask_user",
             DriverEvent::PermissionRequest { .. } => "permission_request",
             DriverEvent::CompleteState { .. } => "complete_state",
+            DriverEvent::ReviewFailure { .. } => "review_failure",
             DriverEvent::TurnEnd { .. } => "turn_end",
             DriverEvent::Spend { .. } => "spend",
             DriverEvent::BackgroundTasks { .. } => "background_tasks",

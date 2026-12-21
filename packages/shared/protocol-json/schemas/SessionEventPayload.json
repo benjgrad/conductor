@@ -411,6 +411,27 @@
         "last_output": {
           "type": "string",
           "maxLength": 4000
+        },
+        "review_failure": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "sandbox",
+                "submission"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ]
         }
       },
       "required": [

@@ -2357,9 +2357,29 @@ function handleStep(
       );
       return null;
     case 'agent.no_outcome':
-      // The daemon has already nudged this reviewer once (U-028).
+      // Only ordinary missing outcomes have already had a daemon nudge (U-028).
       if (r.phase !== 'review') return 'unexpected_event';
       if (!AGENT_ACTIVE.has(s.status)) return 'wrong_status';
+      if (e.review_failure) {
+        const { kind, reason } = e.review_failure;
+        const problem =
+          kind === 'sandbox'
+            ? 'Requirements review sandbox could not start'
+            : 'Requirements review complete_state rejected';
+        const question = `${problem}: ${reason}. Check the machine configuration before retrying.`;
+        const record = engineMove('review_unmet', gateTransition(r), question);
+        leaveStep(st, true);
+        if (st.def.states[spec.on_unmet.else]?.type === 'human') {
+          enter(st, spec.on_unmet.else, {
+            ...NO_ROUTE,
+            kind: 'retries_exhausted',
+            question,
+            record,
+            skipEntry: true,
+          });
+        } else toFallbackHuman(st, 'retries_exhausted', question, record);
+        return null;
+      }
       reviewNoVerdict(st, spec, r, 'the reviewer stopped without reporting a verdict', false);
       return null;
     case 'agent.exited': {

@@ -289,3 +289,7 @@ Conductor v2–v4's planning agent can finish with the question transition `plan
   - **Other actions** (collapsed `details`, absent when empty): the human transitions other than the answer and approve options (e.g. Waiting on someone else, Done), working as on the card.
   - **Start fresh conversation…** as a secondary action, as on any request.
 - **Card**: "Plan to approve" label; **Approve plan** (the same post) instead of the human transition buttons. The preview selects the session (the plan, Request changes…, the other actions).
+
+### Codex requirements review
+
+The reviewer inspects local git history in a fresh read-only thread with approvals set to `never`. Disable inherited MCP servers, apps and web search. Pre-approve only Conductor's `complete_state` at tool scope. Its session endpoint exposes and accepts only that tool. A submission error can be corrected within the turn. If no outcome arrives, surface the rejection to a human.

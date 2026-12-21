@@ -326,6 +326,21 @@ describe('review failures', () => {
     expect(start.prompt).toContain('no verdict for: "New code paths have unit tests"');
   });
 
+  it.each([
+    ['sandbox', 'bwrap: Creating new namespace failed: Permission denied'],
+    ['submission', 'approval policy is never'],
+  ] as const)('parks %s errors without retrying', (kind, reason) => {
+    const r = reviewing().run({
+      type: 'agent.no_outcome',
+      last_output: '',
+      review_failure: { kind, reason },
+    });
+    expect(r.snapshot.workflow_state).toBe('needs_input');
+    expect(find(r.effects, 'start_session')).toBeUndefined();
+    expect(find(r.effects, 'kill')).toBeDefined();
+    expect(find(r.effects, 'create_input_request')?.question).toContain(reason);
+  });
+
   it('daemon no_outcome (already nudged) → else directly', () => {
     const h = reviewing();
     const r = h.run({ type: 'agent.no_outcome', last_output: 'hmm' });

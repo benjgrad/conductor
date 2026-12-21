@@ -62,6 +62,7 @@ async function playTurn(turnId, text) {
   let status = 'completed';
   let error = null;
   for (const a of actions) {
+    if (a.item) notify('item/completed', { threadId: THREAD, turnId, item: a.item });
     if (a.say !== undefined) {
       notify('item/completed', {
         threadId: THREAD,
@@ -152,6 +153,9 @@ rl.on('line', (line) => {
       send({ id: msg.id, result: { userAgent: 'fake-codex/0.0.0', platformOs: process.platform } });
       return;
     case 'initialized':
+      return;
+    case 'config/read':
+      send({ id: msg.id, result: { config: { mcp_servers: { other: { enabled: true } } } } });
       return;
     case 'thread/start':
     case 'thread/resume':

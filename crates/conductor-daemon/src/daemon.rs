@@ -2316,6 +2316,9 @@ impl Core {
                 transition,
                 reason,
             } => {
+                if a.review && a.completed {
+                    return;
+                }
                 a.completed = true;
                 let mut data = json!({ "result": result });
                 if let Some(t) = transition {
@@ -2343,6 +2346,15 @@ impl Core {
                     },
                 });
                 self.emit(st, sid, token, json!({ "kind": "spend", "data": data }));
+            }
+            DriverEvent::ReviewFailure { kind, reason } => {
+                if !a.review || a.completed || a.exited {
+                    return;
+                }
+                a.completed = true;
+                let failure = json!({"kind": kind, "reason": reason});
+                let data = json!({"last_output": "", "review_failure": failure});
+                self.emit(st, sid, token, json!({"kind": "no_outcome", "data": data}));
             }
             DriverEvent::TurnEnd { subtype, .. } => {
                 a.turn_over = true;

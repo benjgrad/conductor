@@ -514,3 +514,7 @@ stateDiagram-v2
   needs_input --> implement: answered (return_to)
   done --> [*]
 ```
+
+### Codex review infrastructure failures
+
+A reviewer can send an optional `review_failure` on `no_outcome` with a kind (`sandbox` or `submission`) and bounded reason. A sandbox startup failure ends the review immediately. A refused verdict is reported if the turn ends without a recorded outcome. Both bypass the daemon nudge and workflow retries. The human sees the reason in the gate's human fallback (or the workflow fallback human when the gate targets triage). Ordinary missing and malformed verdicts keep their existing handling.

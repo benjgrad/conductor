@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  ReviewFailureSchema,
   IsoDateTimeSchema,
   JsonObjectSchema,
   OutputStreamSchema,
@@ -506,7 +507,10 @@ export const SessionEventPayloadSchema = z.discriminatedUnion('kind', [
    */
   z.object({
     kind: z.literal('no_outcome'),
-    data: z.object({ last_output: z.string().max(NO_OUTCOME_OUTPUT_CHARS) }),
+    data: z.object({
+      last_output: z.string().max(NO_OUTCOME_OUTPUT_CHARS),
+      review_failure: ReviewFailureSchema.optional(),
+    }),
   }),
   /**
    * ADR-0050: the agent's Claude account hit a usage limit (a time window). Seen by the daemon in a

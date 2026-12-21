@@ -4492,6 +4492,8 @@ impl ::std::convert::TryFrom<::std::string::String> for MergePrResultVariant2Err
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 pub struct NoOutcomeEventData {
     pub last_output: NoOutcomeEventDataLastOutput,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub review_failure: ::std::option::Option<NoOutcomeEventDataReviewFailure>,
 }
 ///`NoOutcomeEventDataLastOutput`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -4532,6 +4534,116 @@ impl ::std::convert::TryFrom<::std::string::String> for NoOutcomeEventDataLastOu
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NoOutcomeEventDataLastOutput {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`NoOutcomeEventDataReviewFailure`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+pub struct NoOutcomeEventDataReviewFailure {
+    pub kind: NoOutcomeEventDataReviewFailureKind,
+    pub reason: NoOutcomeEventDataReviewFailureReason,
+}
+///`NoOutcomeEventDataReviewFailureKind`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum NoOutcomeEventDataReviewFailureKind {
+    #[serde(rename = "sandbox")]
+    Sandbox,
+    #[serde(rename = "submission")]
+    Submission,
+}
+impl ::std::fmt::Display for NoOutcomeEventDataReviewFailureKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Sandbox => f.write_str("sandbox"),
+            Self::Submission => f.write_str("submission"),
+        }
+    }
+}
+impl ::std::str::FromStr for NoOutcomeEventDataReviewFailureKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "sandbox" => Ok(Self::Sandbox),
+            "submission" => Ok(Self::Submission),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for NoOutcomeEventDataReviewFailureKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NoOutcomeEventDataReviewFailureKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`NoOutcomeEventDataReviewFailureReason`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct NoOutcomeEventDataReviewFailureReason(::std::string::String);
+impl ::std::ops::Deref for NoOutcomeEventDataReviewFailureReason {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<NoOutcomeEventDataReviewFailureReason> for ::std::string::String {
+    fn from(value: NoOutcomeEventDataReviewFailureReason) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for NoOutcomeEventDataReviewFailureReason {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for NoOutcomeEventDataReviewFailureReason {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NoOutcomeEventDataReviewFailureReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for NoOutcomeEventDataReviewFailureReason {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,

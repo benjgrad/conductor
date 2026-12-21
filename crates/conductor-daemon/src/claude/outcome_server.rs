@@ -669,6 +669,7 @@ pub struct OutcomeHandlers {
 /// `register` options.
 #[derive(Clone, Debug, Default)]
 pub struct OutcomeRegisterOptions {
+    pub verdict_only: bool,
     /// ADR-0011 `start_session.transitions`; None or empty = any name passes.
     pub transitions: Option<Vec<AgentTransitionOption>>,
 }
@@ -696,6 +697,7 @@ struct Held {
 }
 
 struct Entry {
+    verdict_only: bool,
     handlers: OutcomeHandlers,
     question_pending: bool,
     completed: bool,
@@ -1362,6 +1364,9 @@ impl ServerHandler for Outcome {
                 .with_meta(always_load()),
             );
         }
+        if lock(&self.entry).verdict_only {
+            tools.retain(|t| t.name == "complete_state");
+        }
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -1370,6 +1375,12 @@ impl ServerHandler for Outcome {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if lock(&self.entry).verdict_only && request.name != "complete_state" {
+            return Err(ErrorData::invalid_params(
+                "reviewers may only call complete_state",
+                None,
+            ));
+        }
         let args = request.arguments.unwrap_or_default();
         let result = match request.name.as_ref() {
             "complete_state" => self.complete_state(&args),
@@ -1541,6 +1552,7 @@ impl OutcomeServer {
             handlers,
             question_pending: false,
             completed: false,
+            verdict_only: opts.verdict_only,
             transitions: opts.transitions,
             nudged: false,
             held: HashMap::new(),
@@ -1818,7 +1830,10 @@ mod tests {
         let calls = Calls::default();
         let reg = s.register(
             handlers(&calls, None),
-            OutcomeRegisterOptions { transitions },
+            OutcomeRegisterOptions {
+                transitions,
+                ..Default::default()
+            },
         );
         (reg, calls)
     }
@@ -1945,6 +1960,28 @@ mod tests {
             json!({"mcpServers": {"conductor": {"type": "http", "url": a.url()}}})
         );
         s.close().await;
+    }
+
+    #[tokio::test]
+    async fn reviewer_only_lists_and_accepts_complete_state() {
+        let s = server().await;
+        let reg = s.register(
+            handlers(&Calls::default(), None),
+            OutcomeRegisterOptions {
+                verdict_only: true,
+                ..Default::default()
+            },
+        );
+        let c = connect(reg.url()).await;
+        let tools = c.list_tools().await;
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], "complete_state");
+        assert!(c.call("ask_user", json!({"question":"allowed?"})).await.1);
+        assert!(
+            !c.call("complete_state", json!({"result":{"verdict":[]}}))
+                .await
+                .1
+        );
     }
 
     #[tokio::test]
@@ -2220,6 +2257,7 @@ mod tests {
                 hs,
                 OutcomeRegisterOptions {
                     transitions: Some(transitions),
+                    ..Default::default()
                 },
             )
         };

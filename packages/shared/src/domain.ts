@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+export const ReviewFailureSchema = z.object({
+  kind: z.enum(['sandbox', 'submission']),
+  reason: z.string().min(1).max(1024),
+});
+
 // Domain enums shared by the engine, the WS protocol, the REST/SSE API and the DB row types.
 // Source of truth: docs/design/02-data-model.md (column enums) and 10-contracts.md.
 

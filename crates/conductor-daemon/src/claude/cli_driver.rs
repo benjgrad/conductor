@@ -1212,6 +1212,7 @@ impl CliDriver {
             ),
             OutcomeRegisterOptions {
                 transitions: opts.transitions.clone(),
+                ..Default::default()
             },
         );
         let mcp_config_path = match write_mcp_config_file(reg.mcp_config(), &std::env::temp_dir()) {

@@ -38,7 +38,7 @@ export function engineEventForSessionEvent(p: SessionEventPayload): EngineEvent 
           : {}),
       };
     case 'no_outcome':
-      return { type: 'agent.no_outcome', last_output: p.data.last_output };
+      return { type: 'agent.no_outcome', ...p.data };
     case 'usage_limited':
       // ADR-0050: the engine pauses the session until the limit window has reset; ADR-0051: or
       // restarts it on an alternative runtime (the gateway empties them for a pinned ticket).

@@ -100,6 +100,7 @@ impl CodexDriverOptions {
 #[derive(Clone, Debug)]
 enum Purpose {
     Initialize,
+    ReviewConfig,
     Thread,
     TurnStart,
     /// The text, re-sent as a new turn if the steer is refused (the turn already ended).
@@ -128,6 +129,7 @@ struct State {
     escalation: Option<KillTreeHandle>,
     next_id: i64,
     requests: HashMap<i64, Purpose>,
+    submission_error: Option<String>,
     thread_ready: bool,
     model: Option<String>,
     turn_id: Option<String>,
@@ -206,6 +208,7 @@ impl Shared {
 
 /// What a session was started with.
 struct SessionCfg {
+    review: bool,
     thread: ThreadConfig,
     resume: Option<String>,
     effort: Option<&'static str>,
@@ -346,8 +349,37 @@ impl Inner {
         self.interrupt_turn();
     }
 
+    fn review_failure(&self, kind: &str, message: &str) {
+        let reason = message
+            .split_whitespace()
+            .map(|w| {
+                if w.contains("://") || w.contains("/mcp/") {
+                    "[redacted]"
+                } else {
+                    w
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.shared.emit(DriverEvent::ReviewFailure {
+            kind: kind.into(),
+            reason: reason.chars().take(512).collect(),
+        });
+    }
+
+    fn sandbox_failed(&self, msg: &str) -> bool {
+        if self.cfg.review
+            && let Some(line) = msg.lines().find(|l| l.trim_start().starts_with("bwrap: "))
+        {
+            self.review_failure("sandbox", line);
+            return true;
+        }
+        false
+    }
+
     /// A startup step failed: say so and stop the process (its exit fails the state).
     fn fail(&self, what: &str, msg: &str) {
+        self.sandbox_failed(msg);
         self.shared.output(
             OutputStream::Stderr,
             format!("conductor: codex {what} failed: {msg}\n"),
@@ -378,6 +410,14 @@ impl Inner {
         match (purpose, result) {
             (Purpose::Initialize, Ok(_)) => {
                 self.send(notification_line("initialized"));
+                if self.cfg.review {
+                    self.request(
+                        "config/read",
+                        json!({"cwd":self.cfg.thread.cwd}),
+                        Purpose::ReviewConfig,
+                    );
+                    return;
+                }
                 let (method, resume) = match &self.cfg.resume {
                     Some(id) => ("thread/resume", Some(id.as_str())),
                     None => ("thread/start", None),
@@ -388,6 +428,31 @@ impl Inner {
                     Purpose::Thread,
                 );
             }
+            (Purpose::ReviewConfig, Ok(r)) => {
+                let Some(config) = r.get("config") else {
+                    return self.fail("config/read", "missing config");
+                };
+                let mut p = thread_params(&self.cfg.thread, None);
+                let c = &mut p["config"];
+                // Codex merges server tables with user/project configuration.
+                if let Some(servers) = config["mcp_servers"].as_object() {
+                    for name in servers.keys() {
+                        if name != "conductor" {
+                            c["mcp_servers"][name] = json!({"enabled":false});
+                        }
+                    }
+                }
+                c["mcp_servers"]["conductor"] = json!({
+                    "url": self.cfg.thread.mcp_url,
+                    "enabled": true,
+                    "enabled_tools": ["complete_state"],
+                    "tools": {"complete_state": {"approval_mode": "approve"}}
+                });
+                c["features"] = json!({"apps":false,"plugins":false,"multi_agent":false});
+                c["web_search"] = json!("disabled");
+                self.request("thread/start", p, Purpose::Thread);
+            }
+            (Purpose::ReviewConfig, Err(e)) => self.fail("config/read", &e),
             (Purpose::Initialize, Err(e)) => self.fail("initialize", &e),
             (Purpose::Thread, Ok(r)) => {
                 let Some(id) = r.pointer("/thread/id").and_then(Value::as_str) else {
@@ -411,7 +476,10 @@ impl Inner {
                 }
                 self.shared
                     .emit(DriverEvent::ClaudeSessionId { id: id.to_string() });
-                let prompt = self.cfg.prompt.clone();
+                let mut prompt = self.cfg.prompt.clone();
+                if self.cfg.review {
+                    prompt.push_str("\nInspect the local commit in this worktree with read-only git commands. It may be unpushed. Submit the verdict through conductor complete_state.");
+                }
                 self.start_turn(&prompt);
             }
             (Purpose::Thread, Err(e)) => {
@@ -432,6 +500,7 @@ impl Inner {
                 }
             }
             (Purpose::TurnStart, Err(e)) => {
+                self.sandbox_failed(&e);
                 let limited = e.to_ascii_lowercase().contains("usage limit");
                 let resets = {
                     let mut st = self.st();
@@ -504,8 +573,13 @@ impl Inner {
                     (st.stop_reason.take(), st.limit_resets_at.clone())
                 };
                 if let Some(e) = &ended.error {
+                    self.sandbox_failed(e);
                     self.shared
                         .output(OutputStream::Stderr, format!("codex: {e}\n"));
+                }
+                let rejection = self.st().submission_error.take();
+                if let Some(reason) = rejection {
+                    self.review_failure("submission", &reason);
                 }
                 if ended.usage_limit {
                     let msg = ended
@@ -531,6 +605,20 @@ impl Inner {
                     return;
                 };
                 let started = method == "item/started";
+                if self.cfg.review && !started {
+                    if item["type"] == "commandExecution"
+                        && (item["status"] == "failed"
+                            || item["exitCode"].as_i64().is_some_and(|n| n != 0))
+                        && self
+                            .sandbox_failed(item["aggregatedOutput"].as_str().unwrap_or_default())
+                    {
+                        self.kill(None);
+                        return;
+                    }
+                    if let Some(reason) = submission_error(item) {
+                        self.st().submission_error = Some(reason.to_owned());
+                    }
+                }
                 for ev in item_events(item, started) {
                     self.shared.emit(ev);
                 }
@@ -642,7 +730,8 @@ impl Inner {
             "mcpServer/elicitation/request" => {
                 // Conductor's own tools never need a human's consent; other servers' prompts
                 // can't reach one, so they are declined.
-                let ours = params.get("serverName").and_then(Value::as_str) == Some("conductor");
+                let ours = !self.cfg.review
+                    && params.get("serverName").and_then(Value::as_str) == Some("conductor");
                 let action = if ours { "accept" } else { "decline" };
                 self.send(response_line(
                     &id,
@@ -807,6 +896,11 @@ impl Inner {
     }
 
     fn finish(&self) {
+        // A server may exit before sending turn/completed.
+        let rejection = self.st().submission_error.take();
+        if let Some(reason) = rejection {
+            self.review_failure("submission", &reason);
+        }
         let Some(info) = self.st().exit_info.clone() else {
             return;
         };
@@ -990,11 +1084,13 @@ impl CodexDriver {
             handlers(&shared, &opts),
             OutcomeRegisterOptions {
                 transitions: opts.transitions.clone(),
+                verdict_only: opts.review,
             },
         );
         let mode = session_mode(opts.review, opts.dont_ask, opts.skip_permissions);
         let (model, effort) = model_choice(opts.model.as_deref());
         let cfg = SessionCfg {
+            review: opts.review,
             thread: ThreadConfig {
                 cwd: opts.cwd.to_string_lossy().into_owned(),
                 model,
@@ -1133,6 +1229,38 @@ fn handlers(shared: &Arc<Shared>, opts: &DriverStartOptions) -> OutcomeHandlers 
         on_run_gate: run_gate_handler(opts),
         on_set_branch: set_branch_handler(opts),
     }
+}
+
+fn submission_error(item: &Value) -> Option<&str> {
+    if item["type"] != "mcpToolCall"
+        || item["server"] != "conductor"
+        || item["tool"] != "complete_state"
+    {
+        return None;
+    }
+    let text = item
+        .pointer("/result/content/0/text")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let message = item["error"]["message"]
+        .as_str()
+        .or(item["error"].as_str())
+        .filter(|s| !s.trim().is_empty());
+    if message.is_some() {
+        return message;
+    }
+    if item["status"] == "failed"
+        || item["result"]["isError"] == true
+        || text.starts_with("Not recorded:")
+        || text.starts_with("Input validation error:")
+    {
+        return Some(if text.trim().is_empty() {
+            "Codex reported a failed tool call"
+        } else {
+            text
+        });
+    }
+    None
 }
 
 async fn write_stdin(

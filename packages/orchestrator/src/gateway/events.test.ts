@@ -86,6 +86,13 @@ describe('engineEventForSessionEvent', () => {
       signal: null,
       stderr_tail: 'No conversation\n',
     });
+    const review_failure = { kind: 'sandbox', reason: 'bwrap: permission denied' } as const;
+    expect(
+      engineEventForSessionEvent({
+        ...SESSION_EVENT_FIXTURES.no_outcome,
+        data: { last_output: '', review_failure },
+      }),
+    ).toEqual({ type: 'agent.no_outcome', last_output: '', review_failure });
     expect(engineEventForSessionEvent(SESSION_EVENT_FIXTURES.no_outcome)).toEqual({
       type: 'agent.no_outcome',
       last_output: SESSION_EVENT_FIXTURES.no_outcome.data.last_output,

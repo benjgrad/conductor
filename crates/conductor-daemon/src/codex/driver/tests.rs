@@ -363,6 +363,16 @@ async fn max_turns_interrupts_the_turn_and_a_reviewer_runs_read_only() {
         .unwrap();
     assert_eq!(start["params"]["sandbox"], "read-only");
     assert_eq!(start["params"]["approvalPolicy"], "never");
+    let servers = &start["params"]["config"]["mcp_servers"];
+    assert_eq!(servers["other"]["enabled"], false);
+    assert_eq!(
+        servers["conductor"]["enabled_tools"],
+        json!(["complete_state"])
+    );
+    assert_eq!(
+        servers["conductor"]["tools"],
+        json!({"complete_state":{"approval_mode":"approve"}})
+    );
     // A reviewer declines every request.
     assert!(
         received
@@ -374,4 +384,43 @@ async fn max_turns_interrupts_the_turn_and_a_reviewer_runs_read_only() {
     s.kill(Some(Duration::from_millis(200)));
     t.until("exit", |e| matches!(e, DriverEvent::Exit { .. }))
         .await;
+}
+
+#[tokio::test]
+async fn reviewer_reports_failed_commands_and_refused_verdicts() {
+    if Platform::current().is_windows() {
+        return;
+    }
+    for (kind, reason, item) in [
+        (
+            "sandbox",
+            "bwrap: Creating new namespace failed: Permission denied",
+            json!({"type":"commandExecution","exitCode":1,"aggregatedOutput":"bwrap: Creating new namespace failed: Permission denied"}),
+        ),
+        (
+            "submission",
+            "approval policy is never",
+            json!({"type":"mcpToolCall","server":"conductor","tool":"complete_state","error":{"message":"approval policy is never"}}),
+        ),
+    ] {
+        let h = harness().await;
+        let mut o = h.opts(json!([[{"item":item}]]));
+        o.review = true;
+        let s = h.driver.start_codex(o).unwrap();
+        let t = Track::on(&s);
+        assert_eq!(
+            t.until("failure", |e| matches!(
+                e,
+                DriverEvent::ReviewFailure { .. }
+            ))
+            .await,
+            DriverEvent::ReviewFailure {
+                kind: kind.into(),
+                reason: reason.into()
+            }
+        );
+        s.kill(None);
+        t.until("exit", |e| matches!(e, DriverEvent::Exit { .. }))
+            .await;
+    }
 }

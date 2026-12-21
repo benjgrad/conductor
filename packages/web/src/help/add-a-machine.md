@@ -33,6 +33,27 @@ You need four things on the computer. Install what's missing, then run each chec
 
 Agents use the tools you have signed in to on this computer. If your tickets need them, also set up the Azure CLI (`az login`) and a Jira CLI or a Jira MCP server in Claude Code. The daemon reports which of these it found (step 5).
 
+### Codex sandbox on Ubuntu 24.04
+
+As the daemon user, run `command -v bwrap` and `bwrap --ro-bind / / true`. The latter must exit 0. If it prints `Creating new namespace failed: Permission denied`, check `sysctl kernel.apparmor_restrict_unprivileged_userns`, `sudo aa-status` and the kernel journal for AppArmor denials. Prefer a supported distribution profile if available.
+
+For an unprofiled `/usr/bin/bwrap`, have the machine owner approve the following exception first. **Every program using this executable can create user namespaces.** Keep the system-wide restriction enabled. If a profile already exists, inspect it instead of overwriting it.
+
+```sh
+sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF_PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+EOF_PROFILE
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+bwrap --ro-bind / / true && echo OK
+```
+
+Verify with a read-only Codex requirements review of a local unpushed commit. Check that git can show its contents and that Conductor records a verdict for each item.
+
 ## 2. Install and enroll
 
 In conductor, open **Machines** and press **Add a machine** (or follow the guided setup from **Add a machine** in the top bar). You get a one-time install command like this:

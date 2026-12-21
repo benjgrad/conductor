@@ -4,6 +4,7 @@ import { QuestionOptionsSchema } from '../protocol/question-options.js';
 import {
   CommandKindSchema,
   InputRequestKindSchema,
+  ReviewFailureSchema,
   IsoDateTimeSchema,
   JsonObjectSchema,
   SessionStatusSchema,
@@ -466,7 +467,11 @@ export const EngineEventSchema = z.discriminatedUnion('type', [
    * `ask_user`, input_request kind `agent_question`) with the question `NO_OUTCOME_QUESTION`
    * plus the last output. The process stays alive, so the answer goes back via send_input.
    */
-  z.object({ type: z.literal('agent.no_outcome'), last_output: z.string() }),
+  z.object({
+    type: z.literal('agent.no_outcome'),
+    last_output: z.string(),
+    review_failure: ReviewFailureSchema.optional(),
+  }),
   /**
    * D `usage_limited` (ADR-0050): the agent's Claude account hit a usage limit (a time window,
    * e.g. the 5-hour or weekly one). `resets_at` is when the window resets, null when the CLI didn't
